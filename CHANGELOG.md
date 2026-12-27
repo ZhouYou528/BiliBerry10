@@ -1,5 +1,19 @@
 # BiliBerry 10 测试记录
 
+## 0.3.0.1 · M2 · 原生开发测试版
+
+[下载 0.3.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.3.0.1/BiliBerry10-0.3.0.1.bar) · 300,884 字节
+
+SHA-256 `ab41e9c982fb129d85e51c2b5cba2169d93ab10feb445ef2976f49a8f91ec762`
+
+相较于 0.2.0.2 测试版
+
+- 从热门首页开始浏览，增加分区、榜单、热搜、四种布局与封面缓存。返回时保留页码和选中位置。
+- 增加视频和 UP 主搜索、排序、本地输入建议及搜索历史。保留 BV 号与视频链接直达。
+- 增加视频详情、分 P 列表、联合投稿、相关推荐、UP 主空间、公开投稿和合集。播放时可复用刚打开的详情。
+- 针对 GitHub TLS 握手失败，清单和 BAR 优先通过 BB10 原生 libcurl 获取。保留域名、证书链、应用标识、大小和 SHA-256 校验。旧版无法在线更新时，请先下载 BAR 覆盖安装。
+- 已在电脑上验证访客样本、布局、原生安装包和 OTA 下载。Passport 上的连接与交互有待验证。
+
 ## 0.2.0.2 · M1 · 原生开发测试版
 
 [下载 0.2.0.2](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.2.0.2/BiliBerry10-0.2.0.2.bar) · 264,172 字节

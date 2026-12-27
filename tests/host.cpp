@@ -2,6 +2,7 @@
 #include "UpdateInfo.h"
 #include "Inflate.h"
 #include "Playback.h"
+#include "Shelf.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string>
@@ -10,6 +11,50 @@
 using namespace layout;
 static bool overlaps(Box a,Box b){
     return a.x<b.end()&&b.x<a.end()&&a.y<b.bottom()&&b.y<a.bottom();
+}
+static void browserScreen(int w,int h){
+    for(int mode=0;mode<7;++mode){
+        shelf::Grid grid;
+        grid.arrange(w,h,mode%4,mode>=4,mode==5,mode==6);
+        Box boxes[23];int n=0;
+        for(int i=0;i<4;++i){
+            boxes[n++]=grid.head[i];boxes[n++]=grid.tabs[i];boxes[n++]=grid.foot[i];
+        }
+        boxes[n++]=grid.status;
+        if(mode==5)boxes[n++]=grid.hero;
+        assert(grid.size>0&&grid.size<=shelf::MaxCells);
+        for(int i=0;i<grid.size;++i)boxes[n++]=grid.cell[i];
+        for(int i=0;i<n;++i){
+            Box b=boxes[i];
+            assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=w&&b.bottom()<=h);
+            for(int j=0;j<i;++j)assert(!overlaps(b,boxes[j]));
+        }
+    }
+}
+static void browserChecks(){
+    for(int size=1;size<=9;++size)for(int count=1;count<125;++count){
+        for(int row=0;row<count;++row){
+            int pick=row,first=shelf::first(row,size);
+            assert(first<=row&&row<first+size);
+            shelf::Flip result=shelf::turn(pick,count,size,1,false,1);
+            if(first+size>=count){
+                assert(result==shelf::Stay&&pick==row);
+                assert(shelf::turn(pick,count,size,1,true,1)==shelf::FetchNext&&pick==row);
+            }else{
+                assert(result==shelf::Repaint&&pick==first+size);
+                assert(shelf::turn(pick,count,size,1,false,-1)==shelf::Repaint&&pick==first);
+            }
+            pick=row;
+            result=shelf::turn(pick,count,size,2,false,-1);
+            if(!first)assert(result==shelf::FetchPrevious&&pick==row);
+            else assert(result==shelf::Repaint&&pick==first-size);
+        }
+    }
+    unsigned char jpg[]={255,216,255,224,0,3,0,255,192,0,8,8,1,14,1,224,3,255,217};
+    assert(shelf::thumbnail(jpg,sizeof(jpg)));
+    for(int len=0;len<int(sizeof(jpg));++len)assert(!shelf::thumbnail(jpg,len));
+    jpg[15]=225;assert(!shelf::thumbnail(jpg,sizeof(jpg)));
+    puts("PASS browser pagination, selection and JPEG bounds");
 }
 static void screen(int w,int h,bool print){
     Plan p;p.arrange(w,h);
@@ -40,7 +85,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.2.0.1")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
+    assert(old.parse("0.2.0.2")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -88,7 +133,11 @@ static void playerTests(){
 }
 int main(int argc,char **argv){
     playerTests();
-    for(int w=480;w<=1600;w+=10)for(int h=480;h<=1600;h+=10)screen(w,h,false);
+    browserChecks();
+    for(int w=480;w<=1600;w+=10)for(int h=480;h<=1600;h+=10){
+        screen(w,h,false);browserScreen(w,h);
+    }
+    puts("PASS 89,383 browse layouts including search and detail");
     int sizes[][2]={{1440,1440},{720,720},{720,1280},{768,1280},{1280,720},{1280,768}};
     for(int i=0;i<6;++i)screen(sizes[i][0],sizes[i][1],true);
     int a,b;

@@ -22,8 +22,8 @@ def execute(*args, cwd=root):
     run(list(map(str,args)),check=True,cwd=cwd)
 
 def build(which):
-    assert which in ('A','B','M1')
-    online=which=='M1'
+    assert which in ('A','B','M2')
+    online=which=='M2'
     media=which!='A'
     out=root/'build'/which
     assets=out/'assets'
@@ -31,8 +31,8 @@ def build(which):
     shutil.copyfile(root/'assets/icon.png',assets/'icon.png')
     if media:
         shutil.copyfile(root/'assets/beat.mp4',assets/'beat.mp4')
-    version='0.2.0' if online else '0.1.0'
-    build_id=1 if which=='A' else 2
+    version='0.3.0' if online else '0.1.0'
+    build_id=2 if which=='B' else 1
     package='BiliBerry10-'+version+'.'+str(build_id)+'-'+which+'.bar'
     descriptor=(root/'bar-descriptor.xml').read_text().replace('@BUILD@',str(build_id)).replace('@VERSION@',version)
     descriptor=descriptor.replace('@MEDIA@','<asset path="assets/beat.mp4">assets/beat.mp4</asset>' if media else '')
@@ -54,10 +54,10 @@ def build(which):
     for path in (resource/'include',target/'target-override/usr/include',inc/'cpp',inc/'cpp/c',inc,
                  inc/'qt4',inc/'qt4/QtCore',inc/'qt4/QtNetwork',inc/'qt4/QtDeclarative'):
         opts+=['-isystem',path]
-    units=['Player','Engine','Catalog','Stream','Updater'] if online else ['Probe']
+    units=['Player','Engine','Catalog','Stream','Updater','Browser'] if online else ['Probe']
     opts+=['-DAPP_VERSION="'+version+'.'+str(build_id)+'"']
     sources=[root/'src'/(unit+'.cpp') for unit in units] if online else [root/'src/main.cpp']
-    if online:sources.append(root/'src/ArmRuntime.cpp')
+    if online:sources.extend([root/'src/ArmRuntime.cpp',root/'src/Discovery.cpp'])
     if which=='B':sources.append(root/'src/Media.cpp')
     for unit in units:
         generated=out/('moc_'+unit+'.cpp')
@@ -72,7 +72,7 @@ def build(which):
     libraries=['-lbbcascades','-lbbdevice','-lbbplatform','-lbb']
     if media:
         libraries+=['-lbbmultimedia','-lbbdata','-lQtNetwork','-lsocket']
-    if online:libraries+=['-lbbsystem','-lcrypto','-lz']
+    if online:libraries+=['-lbbsystem','-lcrypto','-lcurl','-lz']
     paths=[]
     for d in [lib,lib/'gcc/4.6.3',usr,qt]:
         paths.extend(['-rpath-link',d,'-L'+str(d)])
@@ -95,5 +95,5 @@ def build(which):
         print(package,hashlib.sha256((out/package).read_bytes()).hexdigest())
 
 if __name__=='__main__':
-    for stage in sys.argv[1:] or ['A','B','M1']:
+    for stage in sys.argv[1:] or ['A','B','M2']:
         build(stage)

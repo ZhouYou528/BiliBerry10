@@ -26,11 +26,14 @@ void Catalog::cancel(){
 void Catalog::invalidateSource(){
     sourceAge.invalidate();cachedUrls.clear();cachedCid.clear();
 }
-void Catalog::load(const QString &id,int index){
+void Catalog::load(const QString &id,int index,const QVariantMap &view){
     cancel();
     if(!QSslSocket::supportsSsl()){emit failed(cn("系统 SSL 不可用"));return;}
     part=index;
-    if(bv==id&&!pages.isEmpty()){playUrl();return;}
+    if(bv==id&&!pages.isEmpty()&&view.isEmpty()){playUrl();return;}
+    if(!view.isEmpty()&&view.value("bvid").toString()==id){
+        pages.clear();bv=id;parseView(view);return;
+    }
     invalidateSource();
     pages.clear();title.clear();owner.clear();bv=id;
     request(View,"web-interface/view?bvid="+bv);

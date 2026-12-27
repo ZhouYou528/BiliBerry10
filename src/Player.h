@@ -5,6 +5,7 @@
 #include "Layout.h"
 #include "Updater.h"
 #include "Playback.h"
+#include "Browser.h"
 #include <bb/cascades/TranslateTransition>
 #include <QThread>
 #include <QSettings>
@@ -20,7 +21,7 @@ class Player : public QObject {
 public:
     Player();
     ~Player();
-    ui::Container *root;
+    ui::Container *scene;
 signals:
     void start(int id,QUrl source,QString window,QString group,int volume,int resume);
     void command(int id,int action,int value);
@@ -44,7 +45,13 @@ private slots:
     void save();
     void updateStatus(QString value);
     void prepareInstall();
+    void playFromBrowser(QString id,int part);
+    void browse();
+    void checkUpdate();
 private:
+    ui::Container *root;
+    Browser *browser;
+    bool browsing;
     layout::Plan plan;
     float dpi;
     QSize dimensions;

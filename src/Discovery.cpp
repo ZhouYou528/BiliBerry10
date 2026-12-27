@@ -1,0 +1,209 @@
+#include "Discovery.h"
+#include "Wire.h"
+#include <QRegExp>
+namespace discover {
+static QString cn(const char *s){return QString::fromUtf8(s);}
+static QString plain(QString s,int len=128){
+    s=s.left(len*4);
+    s.remove(QRegExp("</?em[^>]*>",Qt::CaseInsensitive));
+    return s.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"")
+        .replace("&#39;","'").replace("&amp;","&").simplified().left(len);
+}
+static QString number(const QVariant &v){
+    qlonglong n=v.toLongLong();
+    return n>0?QString::number(n):QString();
+}
+static QString count(const QVariant &v){
+    bool ok=false;
+    qlonglong n=v.toLongLong(&ok);
+    if(!ok||n<0)return "-";
+    if(n>=100000000)return QString::number(n/100000000.,'f',1)+cn("亿");
+    if(n>=10000)return QString::number(n/10000.,'f',1)+cn("万");
+    return QString::number(n);
+}
+static QString duration(int n){
+    if(n<=0||n>864000)return "";
+    return QString("%1:%2").arg(n/60).arg(n%60,2,10,QChar('0'));
+}
+static bool validBV(const QString &id){return id.size()==12&&wire::bv(id.toLatin1().constData());}
+static bool digits(const QString &s){return QRegExp("[1-9][0-9]{0,18}").exactMatch(s);}
+QString picture(const QString &value,bool avatar){
+    if(value.size()>512)return "";
+    QRegExp path("(?:(?:https?:)?//(?:i[0-2]\\.hdslb\\.com|archive\\.biliimg\\.com))(/bfs/[a-zA-Z0-9_/-]+\\.(?:jpg|jpeg|png))(?:@[^/?#]*)?");
+    if(!path.exactMatch(value)||path.cap(1).contains("//"))return "";
+    return "https://i0.hdslb.com"+path.cap(1)+(avatar?"@160w_160h_1c.jpg":"@480w_270h_1c.jpg");
+}
+static const char *zoneNames[]={"科技","游戏","美食","知识","音乐","动画","影视","生活","运动","汽车","动物圈","舞蹈"};
+static const int zoneIds[]={188,4,211,36,3,1,181,160,234,223,217,129};
+void Screen::zones(){
+    items.clear();
+    for(int i=0;i<12;++i)items.append(Item(Region,cn(zoneNames[i]),cn("最新投稿"),QString::number(zoneIds[i])));
+}
+QString Screen::sortText()const{
+    const char *video[]={"综合","播放量","最新","弹幕数","收藏数"};
+    const char *upload[]={"最新","播放量","收藏数"};
+    return cn(mode==Uploads?upload[qBound(0,sort,2)]:video[qBound(0,sort,4)]);
+}
+QString Screen::route()const{
+    if(batch<1||batch>1000)return "";
+    QString pn=QString::number(batch),ps=QString::number(shelf::Batch);
+    QString pages="&pn="+pn+"&ps="+ps,sets="&page_num="+pn+"&page_size="+ps;
+    const char *video[]={"","click","pubdate","dm","stow"};
+    const char *upload[]={"pubdate","click","stow"};
+    switch(mode){
+    case Hot:return "web-interface/popular?pn="+pn+"&ps="+ps;
+    case Ranking:return "web-interface/ranking/v2?rid=0&type=all";
+    case Trends:return "web-interface/search/square?limit=10";
+    case Region:
+        for(int i=0;i<12;++i)if(id==QString::number(zoneIds[i]))return "web-interface/newlist?rid="+id+pages;
+        break;
+    case Videos:case Users:
+        if(id.isEmpty()||id.size()>48||sort<0||sort>4)break;
+        return "web-interface/search/type?search_type="+QString(mode==Users?"bili_user":"video")+
+            "&page="+pn+"&page_size=20&keyword="+QString::fromLatin1(id.toUtf8().toPercentEncoding())+
+            (mode==Videos&&sort?"&order="+QString(video[sort]):QString());
+    case View:if(validBV(id))return "web-interface/view?bvid="+id;break;
+    case Related:if(validBV(id))return "web-interface/archive/related?bvid="+id;break;
+    case Profile:if(digits(id))return "web-interface/card?mid="+id+"&photo=0";break;
+    case Uploads:
+        if(digits(id)&&sort>=0&&sort<3)return "space/arc/search?mid="+id+"&order="+upload[sort]+pages;
+        break;
+    case Library:if(digits(id))return "polymer/web-space/seasons_series_list?mid="+id+sets;break;
+    case Season:
+        if(digits(id)&&digits(extra))return "polymer/web-space/seasons_archives_list?mid="+id+"&season_id="+extra+sets;
+        break;
+    case Series:
+        if(digits(id)&&digits(extra))return "series/archives?mid="+id+"&series_id="+extra+pages+"&sort=asc";
+        break;
+    default:break;
+    }
+    return "";
+}
+static Item videoItem(const QVariantMap &m){
+    QString bv=m.value("bvid").toString();
+    if(!validBV(bv))return Item();
+    QString name=plain(m.value("title").toString());
+    if(name.isEmpty())return Item();
+    QString author=plain(m.value("owner").toMap().value("name",m.value("author")).toString());
+    QVariant views=m.value("stat").toMap().value("view",m.value("play"));
+    QString info=author;
+    if(views.isValid())info=(author.isEmpty()?QString():author+cn(" · "))+count(views)+cn(" 播放");
+    Item item(View,name,info,bv);
+    item.picture=picture(m.value("pic").toString());
+    QString span=m.value("length",m.value("duration")).toString();
+    QStringList parts=span.split(':');
+    if(parts.size()==2)span=duration(qBound(0,parts[0].toInt(),14400)*60+qBound(0,parts[1].toInt(),59));
+    else if(parts.size()!=3)span=duration(span.toInt());
+    item.badge=span.left(9);
+    return item;
+}
+static void appendUser(QList<Item> &out,const QVariantMap &user,bool result){
+    QString mid=number(user.value("mid")),name=plain(user.value(result?"uname":"name").toString());
+    if(mid.isEmpty()||name.isEmpty())return;
+    Item person(Profile,name,result?count(user.value("fans"))+cn(" 粉丝"):plain(user.value("title").toString()),mid);
+    person.picture=picture(user.value(result?"upic":"face").toString(),true);
+    out.append(person);
+}
+static void appendLibrary(QList<Item> &out,const QVariantList &list,const QString &mid,bool series){
+    for(int i=0;i<list.size()&&out.size()<100;++i){
+        QVariantMap row=list[i].toMap(),meta=row.value("meta").toMap();
+        QString key=number(meta.value(series?"series_id":"season_id"));
+        if(key.isEmpty())continue;
+        QString name=plain(meta.value("name",meta.value("title")).toString());
+        Item item(series?Series:Season,name,(series?cn("列表"):cn("合集"))+cn(" · ")+count(meta.value("total"))+cn(" 集"),mid,key);
+        item.picture=picture(meta.value("cover").toString());
+        QVariantList videos=row.value("archives").toList();
+        if(item.picture.isEmpty()&&!videos.isEmpty())item.picture=picture(videos.first().toMap().value("pic").toString());
+        out.append(item);
+    }
+}
+bool Screen::parse(const QVariant &value){
+    QVariantMap data=value.toMap();
+    QList<Item> rows;
+    QVariantList list;
+    int total=-1;
+    more=false;
+    if(mode==View){
+        hero=videoItem(data);
+        if(hero.id!=id||hero.target!=View)return false;
+        QVariantMap owner=data.value("owner").toMap();
+        hero.extra=number(owner.value("mid"));
+        body=plain(data.value("desc").toString(),4096);
+        QVariantList pages=data.value("pages").toList(),people=data.value("staff").toList();
+        parts.clear();staff.clear();featured.clear();
+        for(int i=0;i<pages.size()&&i<1024;++i){
+            QVariantMap row=pages[i].toMap();
+            Item part(Play,QString("P%1   ").arg(i+1)+plain(row.value("part").toString()),
+                      duration(row.value("duration").toInt()),id);
+            part.index=i;parts.append(part);
+        }
+        for(int i=0;i<people.size()&&i<64;++i)appendUser(staff,people[i].toMap(),false);
+        QVariantList groups=data.value("ugc_season").toMap().value("sections").toList();
+        for(int i=0;i<groups.size()&&featured.size()<512;++i){
+            QVariantList episodes=groups[i].toMap().value("episodes").toList();
+            for(int j=0;j<episodes.size()&&featured.size()<512;++j){
+                QVariantMap ep=episodes[j].toMap(),video=ep.value("arc").toMap();
+                video.insert("bvid",ep.value("bvid",video.value("bvid")));
+                if(!video.contains("title"))video.insert("title",ep.value("title"));
+                Item entry=videoItem(video);
+                if(entry.target==View)featured.append(entry);
+            }
+        }
+        if(!body.isEmpty())rows.append(Item(Description,cn("视频简介"),body));
+        if(!staff.isEmpty())rows.append(Item(Staff,cn("联合投稿"),cn("%1 位创作者").arg(staff.size())));
+        if(!featured.isEmpty())rows.append(Item(Featured,cn("视频合集"),cn("%1 个视频").arg(featured.size())));
+        QVariantMap stat=data.value("stat").toMap();
+        rows.append(Item(Nothing,cn("%1 点赞    %2 投币    %3 收藏").arg(count(stat.value("like"))).arg(count(stat.value("coin"))).arg(count(stat.value("favorite"))),
+                         cn("%1 条弹幕   ·   ").arg(count(stat.value("danmaku")))+id));
+    }else if(mode==Profile){
+        QVariantMap card=data.value("card").toMap();
+        if(number(card.value("mid"))!=id)return false;
+        hero=Item(Profile,plain(card.value("name").toString()),cn("%1 粉丝    %2 投稿").arg(count(data.value("follower"))).arg(count(data.value("archive_count"))),id);
+        hero.picture=picture(card.value("face").toString(),true);
+        body=plain(card.value("sign").toString(),1024);
+        rows.append(Item(Uploads,cn("视频投稿"),hero.title,id));
+        rows.append(Item(Library,cn("合集与列表"),"UID "+id,id));
+        if(!body.isEmpty())rows.append(Item(Description,cn("个人签名"),body));
+    }else if(mode==Library){
+        QVariantMap sets=data.value("items_lists").toMap();
+        if(sets.isEmpty())return false;
+        appendLibrary(rows,sets.value("seasons_list").toList(),id,false);
+        appendLibrary(rows,sets.value("series_list").toList(),id,true);
+        total=sets.value("page").toMap().value("total").toInt();
+    }else{
+        if(mode==Hot||mode==Ranking)list=data.value("list").toList();
+        else if(mode==Region||mode==Season||mode==Series)list=data.value("archives").toList();
+        else if(mode==Videos||mode==Users)list=data.value("result").toList();
+        else if(mode==Uploads)list=data.value("list").toMap().value("vlist").toList();
+        else if(mode==Related)list=value.toList();
+        else if(mode==Trends)list=data.value("trending").toMap().value("list").toList();
+        else return false;
+        if(mode==Hot)more=!data.value("no_more").toBool()&&list.size()>=shelf::Batch;
+        if(mode==Region)more=list.size()>=shelf::Batch;
+        if(mode==Users||mode==Videos)more=batch<data.value("numPages").toInt();
+        if(mode==Season||mode==Series||mode==Uploads){
+            QVariantMap page=data.value("page").toMap();
+            total=page.value("total",page.value("count")).toInt();
+        }
+        for(int i=0;i<list.size()&&i<120;++i){
+            QVariantMap row=list[i].toMap();
+            if(mode==Users)appendUser(rows,row,true);
+            else if(mode==Trends){
+                QString key=plain(row.value("keyword").toString(),48);
+                if(!key.isEmpty())rows.append(Item(Word,key,cn("热搜 %1").arg(i+1),key));
+            }else{
+                Item item=videoItem(row);
+                if(item.target!=View)continue;
+                if(mode==Ranking)item.title=QString("%1   ").arg(i+1)+item.title;
+                rows.append(item);
+            }
+        }
+        if(!list.isEmpty()&&rows.isEmpty())return false;
+    }
+    if(total>=0)more=batch*shelf::Batch<total;
+    items=rows;
+    more=more&&!items.isEmpty()&&batch<1000;
+    pick=qBound(0,pick,qMax(0,items.size()-1));
+    return true;
+}
+}

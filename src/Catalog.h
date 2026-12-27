@@ -17,7 +17,7 @@ public:
     QString bv,title,owner;
     QList<VideoPart> pages;
     int part;
-    void load(const QString &id,int index);
+    void load(const QString &id,int index,const QVariantMap &view);
     void cancel();
     void invalidateSource();
     void sync(int ms);

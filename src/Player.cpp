@@ -19,6 +19,7 @@
 #include <bb/system/SystemUiButton>
 #include <QDir>
 #include <QRegExp>
+#include <sys/keycodes.h>
 
 using namespace bb::cascades;
 using namespace bb::system;
@@ -70,7 +71,7 @@ void Player::hit(Container *c,int action){
     connect(tap,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(clicked()));
     c->addGestureHandler(tap);
 }
-Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.ini",QSettings::IniFormat),
+Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),prefs(QDir::homePath()+"/passport.ini",QSettings::IniFormat),
     engine(new Engine),catalog(&network,this),stream(&network,this),generation(0),position(0),
     duration(0),volume(playback::volume(prefs.value("volume",100).toInt(),!prefs.contains("channelV2"))),preview(-1),index(0),
     pendingResume(0),firstFrame(-1),phase(Idle),local(false),dm(prefs.value("dm",true).toBool()),dialog(false),buffering(false){
@@ -82,6 +83,14 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     QSize screen=display.pixelSize();
     dpi=display.resolution().width()*.0254f;
     if(dpi<100||dpi>800)dpi=qMax(220.f,qMin(screen.width(),screen.height())/3.18f);
+    scene->setLayout(new AbsoluteLayout);
+    scene->setBackground(Color::fromARGB(bg));
+    attach(scene,root);root->setVisible(false);
+    browser=new Browser(&prefs,dpi,this);
+    attach(scene,browser->root);
+    connect(browser,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
+    connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
+    connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
     root->setBackground(Color::fromARGB(bg));
     root->setFocusPolicy(FocusPolicy::KeyAndTouch);
@@ -91,7 +100,10 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     ImageView *image=new ImageView;
     image->setImageSource(QUrl("asset:///icon.png"));
     logo=image;attach(root,logo);
-    brand=label(root,"BiliBerry 10",fg,true);
+    brand=label(root,cn("‹  返回"),rose,true);
+    TapHandler *back=new TapHandler;
+    connect(back,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(browse()));
+    brand->addGestureHandler(back);
     frame=box(root,0xff080912);
     frame->setClipContentToBounds(true);
     video=new ForeignWindowControl;
@@ -99,7 +111,7 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     video->setUpdatedProperties(WindowProperty::Position|WindowProperty::Size|WindowProperty::Visible);
     attach(frame,video);
     poster=label(frame,cn("点按播放"),fg,true,1);
-    hint=label(frame,cn("访客模式    ·    360p    ·    M1"),rose,false,1);
+    hint=label(frame,cn("访客模式    ·    360p"),rose,false,1);
     hit(frame,Play);
     comment=new Container;
     comment->setLayout(new AbsoluteLayout);
@@ -146,7 +158,7 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     connect(&updater,SIGNAL(installing()),this,SLOT(prepareInstall()));
     connect(&heartbeat,SIGNAL(timeout()),this,SLOT(watch()));
     heartbeat.start(500);
-    LayoutUpdateHandler *handler=new LayoutUpdateHandler(root);
+    LayoutUpdateHandler *handler=new LayoutUpdateHandler(scene);
     connect(handler,SIGNAL(layoutFrameChanged(QRectF)),this,SLOT(resize(QRectF)));
     plan.w=plan.h=0;
     resize(QRectF(0,0,screen.width(),screen.height()));
@@ -162,12 +174,40 @@ Player::~Player(){
     QMetaObject::invokeMethod(engine,"release",Qt::BlockingQueuedConnection);
     thread.quit();thread.wait();
 }
-void Player::focus(){root->requestFocus();}
+void Player::focus(){if(!browsing)root->requestFocus();}
+void Player::checkUpdate(){updater.check();}
+void Player::browse(){
+    if(browsing||dialog)return;
+    save();++generation;phase=Idle;preview=-1;
+    hideComment();video->setVisible(false);
+    catalog.cancel();stream.close();emit stop();
+    browsing=true;root->setVisible(false);browser->root->setVisible(true);
+    browser->resume();
+}
+void Player::playFromBrowser(QString id,int part){
+    if(!browsing)return;
+    browser->suspend();browsing=false;
+    browser->root->setVisible(false);root->setVisible(true);focus();
+    if(id.isEmpty()){
+        id=prefs.value("lastBV","BV1b7411N7P2").toString();
+        if(!wire::bv(id.toAscii().constData()))id="BV1b7411N7P2";
+        int saved=qBound(0,prefs.value("part",0).toInt(),1023);
+        if(part==-1){
+            bv=id;index=saved;local=false;position=duration=0;pendingResume=0;
+            title->setText(bv);detail->setText(cn("输入 BV 号或链接"));
+            controls();prompt(false);return;
+        }
+        load(part==-2,id,saved,true);return;
+    }
+    load(false,id,part,true);
+}
 void Player::resize(const QRectF &rect){
     int w=qRound(rect.width()),h=qRound(rect.height());
     if(w<240||h<240||(w==plan.w&&h==plan.h))return;
     hideComment();
     plan.arrange(w,h);
+    place(root,Box(0,0,w,h));place(browser->root,Box(0,0,w,h));
+    browser->resize(w,h);
     int u=plan.unit;
     place(logo,plan.logo);text(brand,plan.brand,qMin(plan.brand.w/7,u*12/10));
     place(frame,plan.frame);fit();
@@ -299,7 +339,7 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     }else{
         phase=Fetching;
         title->setText(bv);detail->setText(cn("正在连接哔哩哔哩"));
-        controls();catalog.load(bv,index);
+        controls();catalog.load(bv,index,browser->cachedView(bv));
     }
 }
 void Player::details(){
@@ -396,7 +436,7 @@ void Player::watch(){
     if(!updateMessage.isEmpty()){status->setText(updateMessage);return;}
     if(transient.isValid()&&transient.elapsed()<2400)return;
     QString s;
-    if(phase==Idle)s=cn("M1    ·    " APP_VERSION);
+    if(phase==Idle)s=cn("M2    ·    " APP_VERSION);
     if(phase==Fetching||phase==Starting)s=cn("加载中  %1 秒").arg(launch.elapsed()/1000);
     if(phase==Paused)s=cn("已暂停    ·    音量 %1").arg(volume);
     if(phase==Playing){
@@ -425,7 +465,9 @@ void Player::drag(TouchEvent *e){
 }
 void Player::clicked(){invoke(sender()->property("choice").toInt());}
 void Player::press(KeyEvent *e){
+    if(browsing||dialog)return;
     QString k=e->unicode().toLower();
+    if(k=="x"||e->key()==KEYCODE_ESCAPE||e->key()==KEYCODE_BACKSPACE){browse();return;}
     if(k==" "||e->key()==32||e->keycap()==32)invoke(Play);
     else if(k=="g")invoke(Input);
     else if(k=="u")invoke(Update);
@@ -501,11 +543,15 @@ void Player::promptDone(){
     }
 }
 Q_DECL_EXPORT int main(int argc,char **argv){
+    struct CurlScope {
+        CurlScope(){Updater::initNetwork();}
+        ~CurlScope(){Updater::cleanupNetwork();}
+    } curlScope;
     Application app(argc,argv);
     OrientationSupport::instance()->setSupportedDisplayOrientation(SupportedDisplayOrientation::All);
     Player player;
     Page *page=new Page;
-    page->setContent(player.root);
+    page->setContent(player.scene);
     app.setScene(page);
     return Application::exec();
 }

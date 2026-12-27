@@ -4,7 +4,7 @@
     <name>BiliBerry 10</name>
     <versionNumber>@VERSION@</versionNumber>
     <buildId>@BUILD@</buildId>
-    <description>BiliBerry native playback test for BlackBerry Passport.</description>
+    <description>BiliBerry native video browser and player for BlackBerry 10.</description>
     <author>BiliBerry Lab</author>
     <icon><image>assets/icon.png</image></icon>
     <initialWindow>

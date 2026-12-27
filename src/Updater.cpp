@@ -13,14 +13,32 @@
 
 using namespace bb::system;
 static QString cn(const char *s){return QString::fromUtf8(s);}
-static const char base[]="https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/";
-Updater::Updater():step(Idle),reply(0),shared(false){
+static bool nativeReady=false;
+bool Updater::initNetwork(){
+    nativeReady=curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;
+    return nativeReady;
+}
+void Updater::cleanupNetwork(){if(nativeReady)curl_global_cleanup();}
+void UpdateFetch::run(){
+    result=runGet(url.constData(),ca.constData(),maximum);
+}
+void UpdateFetch::append(const char *data,int count){
+    body.append(data,count);
+    int percent=int(100LL*received/maximum);
+    if(maximum>512&&percent!=last){last=percent;emit progressChanged(percent);}
+}
+bool UpdateFetch::cancelled(){return stopFlag.fetchAndAddAcquire(0)!=0;}
+Updater::Updater():step(Idle),reply(0),job(0),shared(false){
     timer.setSingleShot(true);
     connect(&timer,SIGNAL(timeout()),this,SLOT(timeout()));
 }
 Updater::~Updater(){release();}
 void Updater::release(){
     timer.stop();
+    if(job){
+        job->disconnect(this);job->stopFlag.fetchAndStoreRelease(1);
+        job->wait();delete job;job=0;
+    }
     if(reply){
         reply->disconnect(this);
         if(!reply->isFinished())reply->abort();
@@ -32,10 +50,45 @@ void Updater::check(){
     emit status(cn("正在检查更新"));
     request(Check,"latest.txt?t="+QString::number(QDateTime::currentDateTime().toTime_t()));
 }
-void Updater::request(Step stage,const QString &path){
-    step=stage;bytes.clear();
-    tlsProblem.clear();
-    QNetworkRequest r(QUrl(QString::fromLatin1(base)+path));
+void Updater::request(Step stage,const QString &target){
+    step=stage;bytes.clear();path=target;
+    tlsProblem.clear();nativeReason.clear();
+    if(!nativeReady){qtRequest();return;}
+    job=new UpdateFetch(this);
+    job->url=QByteArray(ota::origin)+path.toAscii();
+    job->ca=QFile::encodeName(QDir::current().absoluteFilePath("app/native/assets/isrg-root-x1.crt"));
+    job->maximum=step==Check?512:update.bytes;
+    connect(job,SIGNAL(progressChanged(int)),this,SLOT(nativeProgress(int)),Qt::QueuedConnection);
+    connect(job,SIGNAL(finished()),this,SLOT(nativeDone()),Qt::QueuedConnection);
+    job->start();
+}
+void Updater::nativeProgress(int value){
+    if(job&&sender()==job&&step==Download)emit status(cn("正在下载 %1%").arg(value));
+}
+void Updater::nativeDone(){
+    if(!job||sender()!=job)return;
+    UpdateFetch *done=job;job=0;
+    done->wait();done->deleteLater();
+    if(done->overflow){show(cn("更新响应过大，已停止。"));return;}
+    CURLcode result=done->result;
+    if(result==CURLE_OK&&done->http==200&&done->verify==0){
+        bytes.swap(done->body);process();return;
+    }
+    nativeReason=QString("curl %1 / HTTP %2 / X509 %3").arg(int(result)).arg(done->http).arg(done->verify);
+    if(done->verify||result==CURLE_PEER_FAILED_VERIFICATION||result==CURLE_SSL_CACERT||
+       result==CURLE_SSL_CACERT_BADFILE){
+        show(cn("GitHub 证书校验失败，已停止。\n")+nativeReason);return;
+    }
+    // A second verified transport is only for initial connection problems.
+    // Never retry a certificate error, an HTTP response or a partial BAR.
+    if(!done->http&&!done->received&&(result==CURLE_SSL_CONNECT_ERROR||result==CURLE_SSL_CIPHER||
+       result==CURLE_COULDNT_CONNECT||result==CURLE_FAILED_INIT||result==CURLE_UNKNOWN_OPTION)){
+        emit status(cn("尝试备用安全连接"));qtRequest();return;
+    }
+    show(cn("GitHub 更新连接失败。\n")+nativeReason);
+}
+void Updater::qtRequest(){
+    QNetworkRequest r(QUrl(QString::fromLatin1(ota::origin)+path));
     // Extend only this fixed HTTPS endpoint's trust store. Keep peer and
     // hostname checks on for both the version check and the BAR transfer.
     QFile file("app/native/assets/isrg-root-x1.crt");
@@ -58,7 +111,7 @@ void Updater::request(Step stage,const QString &path){
     connect(reply,SIGNAL(sslErrors(QList<QSslError>)),this,SLOT(tlsErrors(QList<QSslError>)));
     connect(reply,SIGNAL(readyRead()),this,SLOT(read()));
     connect(reply,SIGNAL(finished()),this,SLOT(complete()));
-    timer.start(stage==Check?15000:90000);
+    timer.start(step==Check?15000:90000);
 }
 void Updater::tlsErrors(const QList<QSslError> &errors){
     if(!reply||sender()!=reply||errors.isEmpty())return;
@@ -90,12 +143,15 @@ void Updater::complete(){
     if(code==404&&step==Check){show(cn("尚未收到 BB10 更新清单，请稍后再试。"));return;}
     if(code!=200||reply->error()!=QNetworkReply::NoError){
         show(reply->error()==QNetworkReply::SslHandshakeFailedError?
-            cn("GitHub TLS 握手失败，未收到证书错误。请换网络再试。"):
+            cn("GitHub TLS 握手失败。\n")+nativeReason+" / Qt "+QString::number(int(reply->error())):
             cn("更新请求失败，HTTP %1，网络码 %2。").arg(code).arg(int(reply->error())));return;
     }
     read();
     if(!reply)return;
     release();
+    process();
+}
+void Updater::process(){
     if(step==Check){
         ota::Version current;
         if(!current.parse(APP_VERSION)||!update.parse(bytes.constData(),bytes.size())){

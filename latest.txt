@@ -1,0 +1,6 @@
+BiliBerry10/1
+app.biliberry.passportlab
+0.2.0.1
+257626
+d6f649f8046756f480632dcc78084d11d22e16de8b240b5a49bd7dc1ffb709c7
+BB10 首次发布，支持在线播放、弹幕和更新

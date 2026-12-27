@@ -7,15 +7,15 @@ sys.path.insert(0,str(root/'tools'))
 from stage_ota import stage
 
 if not __debug__:raise SystemExit('Assertions required')
-bar=root/'build/M3/BiliBerry10-0.5.1.1-M3.bar'
-note='较内测0.5.0.1 动态、收藏、关注和云端续播'
+bar=root/'build/M3/BiliBerry10-0.6.0.1-M3.bar'
+note='较内测0.5.1.1 点赞投币、收藏、评论和关注'
 with tempfile.TemporaryDirectory(dir=root/'build') as d:
     dest=Path(d)
     staged=stage(bar,dest,note)
     meta=dest/'latest.txt'
     lines=meta.read_text().splitlines()
-    assert lines[:3]==['BiliBerry10/1','app.biliberry.passportlab','0.5.1.1']
-    assert lines[5]==note and staged.name=='BiliBerry10-0.5.1.1.bar'
+    assert lines[:3]==['BiliBerry10/1','app.biliberry.passportlab','0.6.0.1']
+    assert lines[5]==note and staged.name=='BiliBerry10-0.6.0.1.bar'
     def valid(b):
         return b.startswith(b'PK\x03\x04') and len(b)==int(lines[3]) and hashlib.sha256(b).hexdigest()==lines[4]
     blob=staged.read_bytes()
@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(dir=root/'build') as d:
         app=z.read('native/BiliBerry10')
         assert b'raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/' in app
         assert b'com.tbbx.barinstaller.pps.openbar' in app and b'application/vnd.blackberry.bar' in app
-        assert b'0.5.1.1' in app
+        assert b'0.6.0.1' in app
         assert b'isrg-root-x1.crt' in app
         assert b'TranslateTransition' in app and b'setStatusInterval' in app
         assert b'ignoreSslErrors' not in app
@@ -42,6 +42,6 @@ with tempfile.TemporaryDirectory(dir=root/'build') as d:
     subprocess.run([exe,meta,*sys.argv[1:]],check=True)
 
     net=dest/'github'
-    subprocess.run(['clang++','-std=c++98','-Wno-deprecated-declarations','-DAPP_VERSION="0.5.1.1"',
+    subprocess.run(['clang++','-std=c++98','-Wno-deprecated-declarations','-DAPP_VERSION="0.6.0.1"',
                     '-Isrc','tests/github.cpp','-lcurl','-o',net],check=True)
     subprocess.run([net],check=True)

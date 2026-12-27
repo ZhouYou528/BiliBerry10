@@ -172,3 +172,8 @@ void Account::expireJob(){
     QNetworkReply *r=qobject_cast<QNetworkReply*>(sender()->parent());
     if(r&&r->isRunning())r->abort();
 }
+
+bool Account::setVisitor(QByteArray id){
+    if(!valid(id)||id.size()>128)return false;
+    visitor=id;return true;
+}

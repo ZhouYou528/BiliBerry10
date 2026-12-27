@@ -15,6 +15,7 @@ public:
     void forget();
     void abort();
     bool authorize(QNetworkRequest &r)const;
+    bool setVisitor(QByteArray id);
     QString recommended(int batch)const;
     void report(const QString &aid,const QString &cid,int progress);
     QNetworkReply *submit(const QString &path,const QByteArray &form,const QString &aid=QString(),bool spend=false);

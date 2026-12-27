@@ -1,3 +1,4 @@
+#include "Community.h"
 #include "Browser.h"
 #include "Stream.h"
 #include "Inflate.h"
@@ -228,8 +229,10 @@ void Browser::receive(){
     if(json.hasError()||!result.contains("code")){error(cn("未返回列表，点刷新重试"));return;}
     if(result.value("code").toInt()!=0){error(cn("请求未成功  API ")+result.value("code").toString());return;}
     if(!pending.parse(result.value("data"))){error(cn("数据格式异常"));return;}
+    if(pending.mode==Responses&&pending.batch==1)
+        pending.items.prepend(Item(Write,cn("发表评论"),cn("点击输入，确认后公开发布"),pending.id));
     if(pending.mode==Thread&&pending.batch==1&&!pending.body.isEmpty())
-        pending.items.prepend(Item(Description,cn("原评论"),pending.body,"original"));
+        pending.items.prepend(Item(Description,cn("原评论"),pending.body,pending.id,pending.extra));
     if(pending.batch>1&&pending.batch==page.batch+1){
         page.append(pending);pending=Screen();
         extend();window(true);checkTail();return;
@@ -301,11 +304,13 @@ void Browser::finishPhoto(QNetworkReply *r,bool valid){
 void Browser::draw(Tile &t,const Item &item,Box r,bool banner){
     put(t.box,r);t.box->setVisible(true);
     t.art->resetImage();t.source.clear();
+    t.art->setScalingMethod(page.mode==Photos?ScalingMethod::AspectFit:ScalingMethod::AspectFill);
     int u=grid.u,g=grid.gap;
     bool side=grid.list||banner||r.w>r.h*2;
     int artW=side?(item.picture.isEmpty()?0:qMin(r.w*(banner||!grid.list?45:34)/100,r.h*16/9)):r.w;
     int artH=side?r.h:qMin(r.h*64/100,r.w*9/16);
     if((item.target==Profile||page.mode==Responses||page.mode==Thread)&&side)artW=qMin(artW,artH);
+    if(page.mode==Photos){artW=r.w;artH=r.h;}
     if(banner&&embedded)artW=0;
     if(artW){
         t.art->setVisible(true);
@@ -324,6 +329,8 @@ void Browser::draw(Tile &t,const Item &item,Box r,bool banner){
         put(t.mark,Box(artW-bw-g,artH-bh-g,bw,bh));
         t.badge->setText(item.badge);text(t.badge,Box(0,0,bw,bh),px);
     }
+    t.name->setVisible(page.mode!=Photos);t.sub->setVisible(page.mode!=Photos);
+    if(page.mode==Photos)return;
     int x=(side?artW:0)+g,y=side?0:artH,tw=r.w-x-g,th=r.h-y;
     int font=qMax(9,qMin(banner?u*12/10:side?u:u*9/10,th*32/100));
     int sub=qMax(8,font*8/10),line=sub*15/10;
@@ -347,7 +354,8 @@ void Browser::render(){
     bool searching=page.mode==Search;
     bool dock=!embedded&&account->logged()&&!searching;
     int bar=dock?qMin(h/9,w/10):0;
-    grid.arrange(w,h-bar,style,page.simple(),page.feature(),searching,embedded);
+    grid.arrange(w,h-bar,style,page.simple()||page.mode==Photos,page.feature(),searching,embedded);
+    if(page.mode==Photos)grid.pitch=qMax(grid.pitch,qMin(w,grid.area.h));
     if(!embedded)for(int i=0;i<3;++i){
         nav[i]->setVisible(dock);if(!dock)continue;
         put(nav[i],Box(i*w/3,h-bar,w/3,bar));
@@ -486,7 +494,7 @@ void Browser::touch(TouchEvent *e){
 void Browser::checkTail(){
     if(!active||restoring||failed||request||!page.more||!grid.nearEnd(page.scroll,page.items.size()))return;
     Screen next(page.mode,page.title,page.id,page.extra);
-    next.sort=page.sort;next.batch=page.batch+1;next.cursor=page.cursor;
+    next.category=page.category;next.sort=page.sort;next.batch=page.batch+1;next.cursor=page.cursor;
     fetch(next);
 }
 void Browser::highlight(){
@@ -546,7 +554,12 @@ void Browser::goBack(){
 }
 void Browser::open(const Item &item){
     Item choice=item;
+    if((page.mode==Thread||page.mode==Responses)&&choice.target!=Write){context(choice);return;}
+    if((page.mode==Posts||page.mode==Activities)&&choice.target==Description){context(choice);return;}
     switch(choice.target){
+    case Interact:(new Community(account))->video(choice.id,choice.index);return;
+    case FollowUser:(new Community(account))->user(choice.id);return;
+    case Write:(new Community(account))->reply(choice.id,page.category,"","",page.title);return;
     case Scan:case Remember:account->begin(choice.target==Remember);return;
     case Unlock:account->unlock();return;
     case Recent:recent();return;
@@ -784,6 +797,7 @@ void Browser::more(){
     p->appendItem(cn("检查更新"));
     p->appendItem(cn("清理封面缓存"));
     p->appendItem(cn("清空本机观看历史"));
+    if(page.mode==Posts||page.mode==Activities)p->appendItem(cn("所选动态 · 全文、配图与评论"),!page.items.isEmpty());
     p->confirmButton()->setLabel(cn("打开"));
     p->cancelButton()->setLabel(cn("取消"));
     connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(menuDone()));
@@ -801,6 +815,7 @@ void Browser::menuDone(){
     case 4:emit play("",-2);break;
     case 5:emit update();break;
     case 6:photos.clear();message=cn("已清理封面缓存");repaintBar();break;
+    case 8:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
     case 7:{
         clearing=true;
         SystemDialog *confirm=new SystemDialog(this);
@@ -845,6 +860,9 @@ void Browser::bindVideo(const QVariantMap &data,int part){
     videoPage=Screen(View,cn("视频详情"),data.value("bvid").toString());
     if(!videoPage.parse(data))return;
     aid=QString::number(data.value("aid").toLongLong());
+    Item interact(Interact,cn("点赞 · 投币 · 收藏 · 稍后再看"),cn("查看状态和可用操作"),aid);
+    interact.index=data.value("copyright").toInt()==1?2:1;
+    videoPage.items.prepend(interact);
     startPart=part;
     active=true;panel(0);
 }
@@ -917,4 +935,42 @@ void Browser::mine(){
     if(!account->logged())list.items<<Item(Recent,cn("本机观看历史"));
     if(account->logged()||prefs->contains("sealed"))list.items<<Item(Logout,cn("退出及清除登录"));
     show(list,page.mode!=Mine);
+}
+
+void Browser::context(const Item &item){
+    if(clearing)return;
+    clearing=true;focused=item;
+    SystemListDialog *p=new SystemListDialog(this);p->setTitle(item.title.left(65));
+    bool post=page.mode==Posts||page.mode==Activities;
+    p->appendItem(cn("阅读全文"));
+    p->appendItem(cn("查看配图"),!item.images.isEmpty());
+    p->appendItem(cn(post?"动态评论":"查看楼中楼"),post?!item.oid.isEmpty():item.target==Thread);
+    p->appendItem(cn("回复评论"),!post);
+    p->confirmButton()->setLabel(cn("打开"));p->cancelButton()->setLabel(cn("取消"));
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(contextDone()));p->show();
+}
+void Browser::contextDone(){
+    SystemListDialog *p=static_cast<SystemListDialog*>(sender());p->deleteLater();clearing=false;
+    Item it=focused;focused=Item();
+    if(!active||p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    int i=p->selectedIndices().value(0,-1);
+    if(i==0){
+        SystemDialog *d=new SystemDialog(this);d->setTitle(it.title);d->setBody(it.sub);
+        d->confirmButton()->setLabel(cn("关闭"));d->cancelButton()->setLabel(QString());
+        connect(d,SIGNAL(finished(bb::system::SystemUiResult::Type)),d,SLOT(deleteLater()));d->show();
+    }else if(i==1){
+        Screen gallery(Photos,cn("配图"));
+        for(int j=0;j<it.images.size();++j){
+            Item pic(Nothing);pic.picture=it.images[j].section('@',0,0)+"@480w_480h_0e.jpg";
+            gallery.items<<pic;
+        }
+        show(gallery);
+    }else if(i==2){
+        bool post=page.mode==Activities||page.mode==Posts;
+        Screen list(post?Responses:Thread,cn(post?"动态评论":"楼中楼"),post?it.oid:it.id,post?QString():it.extra);
+        list.category=post?it.category:page.category;list.body=it.sub;
+        if(!list.route().isEmpty())show(list);
+    }else if(i==3&&(page.mode==Responses||page.mode==Thread)){
+        (new Community(account))->reply(page.id,page.category,page.mode==Thread?page.extra:it.extra,it.extra,it.sub);
+    }
 }

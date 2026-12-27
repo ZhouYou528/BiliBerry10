@@ -29,6 +29,8 @@ static QVariant load(NSString *path){
 int main(int argc,char **argv){
     @autoreleasepool {
         assert(argc==2);
+        Screen discussion(Responses,"","123");discussion.category=17;assert(discussion.route().contains("type=17&"));
+        discussion.category=4;assert(discussion.route().isEmpty());
         QString term=QString::fromUtf8("黑莓 &?#");
         assert(Screen(Videos,"",term).route().endsWith("%E9%BB%91%E8%8E%93%20%26%3F%23"));
         assert(Screen(Uploads,"","-5").route().isEmpty());

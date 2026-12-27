@@ -1,5 +1,16 @@
 # BiliBerry 10 测试记录
 
+## 0.6.0.1 · 社区互动 · 原生开发测试版
+
+[下载 0.6.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.6.0.1/BiliBerry10-0.6.0.1.bar) · 356,596 字节
+
+SHA-256 `53cb431b96cf62ccdb793f67086b94fbddf3c0a894d01e677bef0d015cf52e9f`
+
+相较于 0.5.1.1 测试版
+
+- 增加互动状态、投币前确认和收藏夹选择，提交失败不自动重发。
+- 接入关注管理、发评论、回复、配图与动态评论。写入流程待真机验证。
+
 ## 0.5.1.1 · 动态与云端记录 · 原生开发测试版
 
 [下载 0.5.1.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.5.1.1/BiliBerry10-0.5.1.1.bar) · 346,762 字节

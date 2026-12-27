@@ -1,3 +1,4 @@
+#include "Actions.h"
 #include "Layout.h"
 #include "UpdateInfo.h"
 #include "Inflate.h"
@@ -100,7 +101,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.5.0.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
+    assert(old.parse("0.5.1.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -147,6 +148,14 @@ static void playerTests(){
     puts("PASS motion cadence, pause, drift, seek, volume migration, prefix handoff and bounded gzip");
 }
 int main(int argc,char **argv){
+    for(int n=0;n<3;++n)for(int liked=0;liked<2;++liked){
+        unsigned mask=action::allowed(n,2,liked,false);
+        assert(bool(mask&(1<<action::Like))==!liked);
+        assert(bool(mask&(1<<action::Coin))==(n<2));
+        assert(bool(mask&(1<<action::Triple))==(!liked&&!n));
+    }
+    assert(!action::allowed(-1,1,true,true)&&!action::accepted(0,false,0)&&!action::accepted(200,true,-401));
+    puts("PASS actions state + unknown and rejected results");
     playerTests();
     browserChecks();
     for(int w=480;w<=1600;w+=10)for(int h=480;h<=1600;h+=10){

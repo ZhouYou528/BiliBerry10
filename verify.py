@@ -15,7 +15,7 @@ def elf_symbols(path,imported):
     return symbols
 def verify(which):
     out=Path('build')/which
-    version={'A':'0.1.0.1','B':'0.1.0.2','M3':'0.5.1.1'}[which]
+    version={'A':'0.1.0.1','B':'0.1.0.2','M3':'0.6.0.1'}[which]
     bar=out/('BiliBerry10-'+version+'-'+which+'.bar')
     with zipfile.ZipFile(bar) as z:
         assert z.testzip() is None
@@ -55,7 +55,7 @@ def verify(which):
     return m
 a,b,c=map(verify,['A','B','M3'])
 assert all(a[k]==b[k]==c[k] for k in ('Package-Id','Package-Author-Id','Package-Name','Application-Id'))
-assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.5.1.1')
+assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.6.0.1')
 print('PASS same app and author identity, increasing version')
 ff=next((root.parent/'toolchain/media/imageio_ffmpeg/binaries').glob('ffmpeg-macos-*'))
 def decode(*params):

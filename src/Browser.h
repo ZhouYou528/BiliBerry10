@@ -49,6 +49,8 @@ private slots:
     void more();
     void refreshList();
     void menuDone();
+    void contextDone();
+
     void key(bb::cascades::KeyEvent *event);
     void submit();
     void suggest(QString value);
@@ -64,6 +66,8 @@ private slots:
     void begin();
     void status(QString value);
 private:
+    void context(const discover::Item &item);
+    discover::Item focused;
     enum Button { Back, Find, Resume, Upgrade, Tab0, Tab1, Tab2, Tab3,
                   Cell, Banner=Cell+shelf::MaxCells, Home, Style, Reload, Nav };
     struct Tile {

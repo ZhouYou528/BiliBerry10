@@ -84,8 +84,8 @@ QString Screen::route()const{
             "&page="+pn+"&page_size=20&keyword="+QString::fromLatin1(id.toUtf8().toPercentEncoding())+
             (mode==Videos&&sort?"&order="+QString(video[sort]):QString());
     case Responses:case Thread:
-        if(digits(id)&&(mode!=Thread||digits(extra)))
-            return QString(mode==Thread?"v2/reply/reply?type=1":"v2/reply?type=1&sort=2")+
+        if((category==1||category==11||category==12||category==17)&&digits(id)&&(mode!=Thread||digits(extra)))
+            return QString(mode==Thread?"v2/reply/reply?type=":"v2/reply?type=")+QString::number(category)+(mode==Thread?"":"&sort=2")+
                    "&pn="+pn+"&ps=10&oid="+id+(mode==Thread?"&root="+extra:QString());
         break;
     case View:if(validBV(id))return "web-interface/view?bvid="+id;break;
@@ -229,6 +229,10 @@ bool Screen::parse(const QVariant &value){
                 validBV(bv)?name+"  "+body:body,validBV(bv)?bv:key,key);
             post.picture=picture(av.value("cover").toString());
             if(post.picture.isEmpty())post.picture=images.value(0);
+            QVariantMap basic=row.value("basic").toMap();
+            post.category=basic.value("comment_type").toInt();
+            post.oid=basic.value("comment_id_str").toString();
+            if(!digits(post.oid))post.oid.clear();
             post.images=images;rows<<post;
         }
     }else if(mode==View){
@@ -275,6 +279,7 @@ bool Screen::parse(const QVariant &value){
         hero=Item(Profile,plain(card.value("name").toString()),cn("%1 粉丝    %2 投稿").arg(count(data.value("follower"))).arg(count(data.value("archive_count"))),id);
         hero.picture=picture(card.value("face").toString(),true);
         body=plain(card.value("sign").toString(),1024);
+        rows.append(Item(FollowUser,cn("关注管理"),hero.title,id));
         rows.append(Item(Posts,cn("个人动态"),hero.title,id));
         rows.append(Item(Uploads,cn("视频投稿"),hero.title,id));
         rows.append(Item(Library,cn("合集与列表"),"UID "+id,id));
@@ -300,6 +305,12 @@ bool Screen::parse(const QVariant &value){
             Item comment(mode==Responses&&n>0?Thread:Description,who+cn("   ·   %1 赞").arg(count(row.value("like")))+
                 (n?cn("   %1 回复").arg(n):QString())+(ip.isEmpty()?QString():"   "+ip),body,id,key);
             comment.picture=picture(user.value("avatar").toString(),true);
+            QVariantList pics=row.value("content").toMap().value("pictures").toList();
+            for(int j=0;j<pics.size()&&j<9;++j){
+                QString url=picture(pics[j].toMap().value("img_src").toString());
+                if(!url.isEmpty())comment.images<<url;
+            }
+            if(!comment.images.isEmpty())comment.title+=cn(" · 配图");
             rows.append(comment);
         }
     }else if(mode==Library){

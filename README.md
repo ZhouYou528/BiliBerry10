@@ -4,6 +4,8 @@
 
 ## 安装与更新
 
+[手机下载 0.2.0.1 测试版 BAR](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.2.0.1/BiliBerry10-0.2.0.1.bar) · [更新清单与 SHA-256](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/latest.txt)
+
 - 安装文件为 `BiliBerry10-0.2.0.1.bar`。首次安装可沿用已有的 BB10 侧载工具。已装 A 或 B 包的用户保留原应用，直接覆盖安装。旧测试包没有应用内更新入口。
 - 在支持未签名 BAR 的已 Root 设备上，可以先装 [BAR Installer 2.0](https://barinstaller.online/)，用它打开下载的 BAR，按提示安装。Root 本身不保证安装器已经就绪。
 - 在播放器点右上角「更新」或按 **U**。有更高版本时核对版本号、更新说明和大小，点「下载并安装」。应用校验文件后把具体的 BAR 交给 BAR Installer 2.0，在安装器中确认。重新打开应用核对版本号。

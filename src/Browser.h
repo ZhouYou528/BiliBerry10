@@ -1,6 +1,8 @@
 #ifndef BILIBERRY_BROWSER_H
 #define BILIBERRY_BROWSER_H
 #include "Discovery.h"
+#include "Account.h"
+#include <bb/cascades/multimedia/QrCodeView>
 #include <QCache>
 #include <QElapsedTimer>
 #include <QSettings>
@@ -17,7 +19,7 @@
 class Browser : public QObject {
     Q_OBJECT
 public:
-    Browser(QSettings *settings,float density,QObject *parent,bool embedded=false);
+    Browser(QSettings *settings,float density,QObject *parent,Account *shared,bool embedded=false);
     void bindVideo(const QVariantMap &data,int part);
     void panel(int index);
     bool popPanel();
@@ -36,6 +38,9 @@ signals:
     void update();
 private slots:
     void tap();
+    void loginState();
+    void identity();
+    void logoutDone();
     void scrolled(QRectF rect,float zoom);
     void settled(QRectF rect,float zoom);
     void touch(bb::cascades::TouchEvent *e);
@@ -109,6 +114,9 @@ private:
     void extend();
     void checkTail();
     void recent();
+    void mine();
+    Account *account;
+    bb::cascades::multimedia::QrCodeView *qr;
     void move(int direction);
     void show(const discover::Screen &next,bool remember=true);
     void goBack();

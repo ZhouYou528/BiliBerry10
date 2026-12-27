@@ -64,10 +64,11 @@ void Browser::text(Label *l,const Box &r,int px,bool wrap){
     int dy=wrap?0:qMax(0,(r.h-px*15/10)/2);
     put(l,Box(r.x,r.y+dy,r.w,r.h-dy));
 }
-Browser::Browser(QSettings *settings,float density,QObject *parent,bool embedded):
+Browser::Browser(QSettings *settings,float density,QObject *parent,Account *shared,bool embedded):
     QObject(parent),root(new Container),embedded(embedded),restoring(false),pulling(false),held(false),lastRow(-1),topRow(-1),anchor(0),startY(-1),prefs(settings),dpi(density),
     style(qBound(0,settings->value("grid",1).toInt(),3)),w(0),h(0),
     visitor(false),active(!embedded),started(embedded),failed(false),clearing(false),request(0),photos(32){
+    account=shared;
     root->setLayout(new AbsoluteLayout);
     root->setBackground(Color::fromARGB(base));
     root->setFocusPolicy(FocusPolicy::KeyAndTouch);
@@ -110,6 +111,13 @@ Browser::Browser(QSettings *settings,float density,QObject *parent,bool embedded
         t.name=label(t.box,white,true);
         t.sub=label(t.box,muted,false);
         t.box->setVisible(false);
+    }
+    qr=0;
+    if(!embedded){
+        qr=new bb::cascades::multimedia::QrCodeView;
+        add(root,qr);qr->setVisible(false);
+        connect(account,SIGNAL(changed()),this,SLOT(identity()));
+        connect(account,SIGNAL(status()),this,SLOT(loginState()));
     }
     words=settings->value("queries").toStringList().mid(0,10);
     page=Screen(Hot,cn("热门视频"));
@@ -160,10 +168,13 @@ void Browser::fetch(const Screen &next){
     send();
 }
 void Browser::send(){
+    QString route=pending.mode==Recommend?account->recommended(pending.batch):pending.route();
+    if(route.isEmpty()){error(cn("请重新登录"));return;}
     QUrl url=visitor?QUrl("https://www.bilibili.com/"):
-        QUrl::fromEncoded("https://api.bilibili.com/x/"+pending.route().toAscii(),QUrl::StrictMode);
+        QUrl::fromEncoded("https://api.bilibili.com/x/"+route.toAscii(),QUrl::StrictMode);
     QNetworkRequest r=guest(url,"");
     r.setRawHeader("Referer","https://www.bilibili.com/");
+    if(pending.mode==Recommend&&!account->authorize(r)){error(cn("请先登录"));return;}
     r.setRawHeader("Accept-Encoding","gzip");
     request=network.get(r);
     request->setReadBufferSize(visitor?8192:2097153);
@@ -329,6 +340,7 @@ void Browser::render(){
     if(!w||!h||!active)return;
     clearPhotos();
     restoring=true;pulling=false;topRow=-1;
+    if(qr){qr->setVisible(false);viewport->setVisible(true);}
     bool searching=page.mode==Search;
     grid.arrange(w,h,style,page.simple(),page.feature(),searching,embedded);
     int u=grid.u;
@@ -350,7 +362,7 @@ void Browser::render(){
         current=page.mode==Hot?0:page.mode==Zones||page.mode==Region?1:page.mode==Ranking?2:page.mode==Trends?3:-1;
     }
     QStringList labels;
-    labels<<(history.isEmpty()?QString("BiliBerry 10"):cn("‹   返回"))<<cn("搜索")<<cn("历史")<<cn("更多")<<tabs;
+    labels<<(history.isEmpty()?QString("BiliBerry 10"):cn("‹   返回"))<<cn("搜索")<<cn("我的")<<cn("更多")<<tabs;
     for(int i=0;i<Cell;++i){
         buttons[i]->setVisible(i>=Tab0||!embedded);
         Box r=i<Tab0?grid.head[i]:grid.tabs[i-Tab0];
@@ -381,6 +393,7 @@ void Browser::render(){
     if(page.feature()&&!page.hero.title.isEmpty())draw(tiles[shelf::MaxCells],page.hero,grid.hero,true);
     if(anchor>0&&anchor<page.items.size())page.scroll=grid.cell(anchor).y;
     anchor=0;extend();window(true);
+    if(page.mode==Mine)loginState();
     QTimer::singleShot(0,this,SLOT(restore()));
 }
 void Browser::extend(){
@@ -498,6 +511,7 @@ void Browser::control(int code){if(!active)return;
     if(!code){if(!page.items.isEmpty())open(page.items[page.pick]);}
     else move(code);}
 void Browser::show(const Screen &next,bool remember){
+    if(page.mode==Mine&&next.mode!=Mine&&!account->logged())account->abort();
     release();message.clear();failed=false;
     if(remember){
         if(history.size()>=shelf::MaxHistory)history.removeAt(1);
@@ -519,6 +533,16 @@ void Browser::goBack(){
 void Browser::open(const Item &item){
     Item choice=item;
     switch(choice.target){
+    case Scan:case Remember:account->begin(choice.target==Remember);return;
+    case Unlock:account->unlock();return;
+    case Recent:recent();return;
+    case Logout:{
+        SystemDialog *p=new SystemDialog(this);
+        p->setTitle(cn("退出并清除本机保存的登录？"));
+        p->confirmButton()->setLabel(cn("清除"));p->cancelButton()->setLabel(cn("取消"));
+        connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(logoutDone()));
+        p->show();return;
+    }
     case Play:emit play(choice.id,choice.index);return;
     case Word:input->setText(choice.id);search(false);return;
     case Nothing:return;
@@ -645,8 +669,9 @@ void Browser::tab(int i){
 void Browser::choose(int action){
     if(!active||!w||clearing)return;
     if(action==Back){goBack();return;}
+    if(page.mode==Mine&&!account->qr.isEmpty()){account->abort();mine();return;}
     if(action==Find){if(page.mode==Search)focus();else show(Screen(Search,cn("搜索")));return;}
-    if(action==Resume){recent();return;}
+    if(action==Resume){mine();return;}
     if(action==Upgrade){more();return;}
     if(action>=Tab0&&action<=Tab3){tab(action-Tab0);return;}
     if(action==Home){
@@ -692,6 +717,7 @@ void Browser::key(KeyEvent *e){
     else if(k=="u")emit update();
     else if(k=="m")more();
     else if(k=="y")recent();
+    else if(k=="i")mine();
     else if(k=="h")choose(Home);
     else if(k=="j"||code==KEYCODE_DOWN)move(grid.cols);
     else if(k=="k"||code==KEYCODE_UP)move(-grid.cols);
@@ -765,6 +791,7 @@ void Browser::record(const QVariantMap &data,int index,int ms){
     rows.prepend(row);prefs->setValue("recent",rows.mid(0,50));
 }
 void Browser::recent(){
+    if(account->logged()){mine();return;}
     Screen list(Recent,cn("本机观看历史"));
     QVariantList rows=prefs->value("recent").toList();
     for(int i=0;i<rows.size();++i){
@@ -814,3 +841,40 @@ QString Browser::nextInSet(const QString &id)const{
     return QString();
 }
 void Browser::refreshList(){choose(Reload);}
+
+void Browser::identity(){
+    release();clearPhotos();photos.clear();history.clear();savedTabs.clear();
+    page=Screen(Hot,cn("热门视频"));
+    if(active)mine();
+}
+void Browser::loginState(){
+    if(!qr||page.mode!=Mine||!active)return;
+    bool show=!account->qr.isEmpty();qr->setVisible(show);viewport->setVisible(!show);
+    if(show){
+        int size=qMin(grid.area.w,grid.area.h)-grid.gap*3;
+        put(qr,Box((w-size)/2,grid.area.y+grid.gap,size,size));
+        qr->setData(account->qr);
+    }else qr->setData("");
+    message=account->message;repaintBar();
+}
+void Browser::logoutDone(){
+    SystemDialog *p=static_cast<SystemDialog*>(sender());p->deleteLater();
+    if(p->result()==SystemUiResult::ConfirmButtonSelection)account->forget();
+}
+void Browser::mine(){
+    Screen list(Mine,cn("我的"));
+    if(account->logged()){
+        QVariantMap d=account->profile;
+        list.hero=Item(Nothing,d.value("uname").toString(),cn("UID %1    LV%2    硬币 %3").arg(account->mid)
+            .arg(d.value("level_info").toMap().value("current_level").toInt()).arg(d.value("money").toString()));
+        list.hero.picture=picture(d.value("face").toString(),true);
+        list.items<<Item(Recommend,cn("个性化推荐"))<<Item(Profile,cn("我的空间"),"",account->mid);
+    }else{
+        list.hero=Item(Nothing,cn("访客"),cn("无需登录即可浏览公开视频"));
+        if(prefs->contains("sealed"))list.items<<Item(Unlock,cn("解锁保存的登录"));
+        list.items<<Item(Scan,cn("扫码登录"),cn("仅本次"))<<Item(Remember,cn("扫码并记住登录"),cn("口令加密，最长 30 天"));
+    }
+    if(!account->logged())list.items<<Item(Recent,cn("本机观看历史"));
+    if(account->logged()||prefs->contains("sealed"))list.items<<Item(Logout,cn("退出及清除登录"));
+    show(list,page.mode!=Mine);
+}

@@ -59,6 +59,7 @@ private slots:
     void tell(QString value);
 private:
     ui::Container *root;
+    Account *account;
     Browser *browser,*info;
     void menu();
     void fullscreen();

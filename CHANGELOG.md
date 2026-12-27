@@ -1,5 +1,16 @@
 # BiliBerry 10 测试记录
 
+## 0.5.0.1 · 扫码登录与推荐 · 原生开发测试版
+
+[下载 0.5.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.5.0.1/BiliBerry10-0.5.0.1.bar) · 336,394 字节
+
+SHA-256 `3fdf41071eae19259af8946f141c62eb5299bfa4f74cc17308b748a06bb7bbf8`
+
+相较于 0.4.1.1 测试版
+
+- 接入原生二维码、状态轮询、登录验证、本机加密保存、退出及个性化推荐。
+- 默认仅本次登录。账号播放不写入访客历史。扫码与授权结果待真机核对。
+
 ## 0.4.1.1 · 方屏与长列表优化 · 原生开发测试版
 
 [下载 0.4.1.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.4.1.1/BiliBerry10-0.4.1.1.bar) · 325,190 字节

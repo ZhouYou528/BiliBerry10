@@ -81,6 +81,11 @@ int main(int argc,char **argv){
             if(!screen.simple())assert(covers>0);
             if(f.mode==Hot){
                 assert(screen.more);
+                QVariantMap recommendation;
+                recommendation["item"]=d.toMap().value("list");
+                Screen rec(Recommend);
+                assert(rec.parse(recommendation)&&rec.more&&rec.items.size()==screen.items.size());
+                puts("PASS account recommendation video mapping");
                 Screen next=screen;next.batch=2;
                 assert(next.parse(load([NSString stringWithFormat:@"%s/more.json",argv[1]])));
                 assert(next.route().contains("pn=2&"));

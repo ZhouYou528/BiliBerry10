@@ -91,13 +91,14 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     scene->setLayout(new AbsoluteLayout);
     scene->setBackground(Color::fromARGB(bg));
     attach(scene,root);root->setVisible(false);
-    browser=new Browser(&prefs,dpi,this);
+    account=new Account(&prefs,this);
+    browser=new Browser(&prefs,dpi,this,account);
     attach(scene,browser->root);
     connect(browser,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
     connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
-    info=new Browser(&prefs,dpi,this,true);
+    info=new Browser(&prefs,dpi,this,account,true);
     attach(root,info->root);
     info->root->setVisible(false);
     connect(info,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
@@ -220,7 +221,7 @@ void Player::playFromBrowser(QString id,int part){
         load(part==-2,id,saved,true);return;
     }
     if(part<0){
-        int last=prefs.value("lastBV").toString()==id?prefs.value("part").toInt():0;
+        int last=!account->logged()&&prefs.value("lastBV").toString()==id?prefs.value("part").toInt():0;
         part=qBound(0,entry(id).value("part",last).toInt(),1023);
     }
     load(false,id,part,true);
@@ -396,7 +397,7 @@ void Player::controls(){
 }
 void Player::save(){
     prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
-    if(!browsing&&!local&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
+    if(!browsing&&!local&&!account->logged()&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
         prefs.setValue("lastBV",bv);
         prefs.setValue("part",index);prefs.setValue("cid",catalog.pages[index].cid);
         int ms=phase==Finished||(duration>0&&position+3000>=duration)?0:position;
@@ -415,7 +416,7 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     viewMs=urlMs=-1;partLine.clear();
     problem.clear();transient.invalidate();
     launch.start();advance.start();
-    pendingResume=resume&&!offline&&prefs.value("lastBV").toString()==bv&&
+    pendingResume=resume&&!offline&&!account->logged()&&prefs.value("lastBV").toString()==bv&&
                   prefs.value("part").toInt()==page?prefs.value("ms",0).toInt():0;
     if(resume&&!offline){
         QVariantMap prior=entry(id);
@@ -693,6 +694,7 @@ Q_DECL_EXPORT int main(int argc,char **argv){
 }
 
 QVariantMap Player::entry(const QString &id)const{
+    if(account->logged())return QVariantMap();
     QVariantList rows=prefs.value("recent").toList();
     for(int i=0;i<rows.size();++i){
         QVariantMap row=rows[i].toMap();

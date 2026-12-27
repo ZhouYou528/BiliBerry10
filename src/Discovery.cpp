@@ -52,6 +52,7 @@ QString Screen::route()const{
     const char *video[]={"","click","pubdate","dm","stow"};
     const char *upload[]={"pubdate","click","stow"};
     switch(mode){
+    case Recommend:return "recommended";
     case Hot:return "web-interface/popular?pn="+pn+"&ps="+ps;
     case Ranking:return "web-interface/ranking/v2?rid=0&type=all";
     case Trends:return "web-interface/search/square?limit=10";
@@ -205,7 +206,8 @@ bool Screen::parse(const QVariant &value){
         appendLibrary(rows,sets.value("series_list").toList(),id,true);
         total=sets.value("page").toMap().value("total").toInt();
     }else{
-        if(mode==Hot||mode==Ranking)list=data.value("list").toList();
+        if(mode==Recommend){list=data.value("item").toList();more=!list.isEmpty();}
+        else if(mode==Hot||mode==Ranking)list=data.value("list").toList();
         else if(mode==Region||mode==Season||mode==Series)list=data.value("archives").toList();
         else if(mode==Videos||mode==Users)list=data.value("result").toList();
         else if(mode==Uploads)list=data.value("list").toMap().value("vlist").toList();

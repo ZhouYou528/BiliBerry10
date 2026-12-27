@@ -1,3 +1,4 @@
+#include "Preferences.h"
 #include "Community.h"
 #include "Browser.h"
 #include "Stream.h"
@@ -24,9 +25,9 @@ using namespace bb::cascades;
 using namespace bb::system;
 using namespace discover;
 using layout::Box;
-static const unsigned base=0xff11121b,card=0xff232534,rose=0xffff95bc,muted=0xffc2c6dc,
+static unsigned base=0xff11121b,card=0xff232534,rose=0xffff95bc,muted=0xffc2c6dc,
     white=0xfffbfaff,selected=0xff502940;
-static QString cn(const char *s){return QString::fromUtf8(s);}
+static QString cn(const char *s){return Preferences::label(s);}
 static void add(Container *parent,Control *c){
     c->setLayoutProperties(new AbsoluteLayoutProperties);
     parent->add(c);
@@ -123,6 +124,7 @@ Browser::Browser(QSettings *settings,float density,QObject *parent,Account *shar
         connect(account,SIGNAL(changed()),this,SLOT(identity()));
         connect(account,SIGNAL(status()),this,SLOT(loginState()));
     }
+    theme();
     words=settings->value("queries").toStringList().mid(0,10);
     page=Screen(Hot,cn("热门视频"));
     timer.setSingleShot(true);
@@ -380,13 +382,18 @@ void Browser::render(){
         tabs<<cn("投稿")<<cn("合集")<<(page.mode==Uploads?page.sortText():cn("空间"))<<cn("首页");
         current=page.mode==Uploads?0:1;
     }else{
-        tabs<<cn("热门")<<cn("分区")<<cn("榜单")<<cn("热搜");
-        current=page.mode==Hot?0:page.mode==Zones||page.mode==Region?1:page.mode==Ranking?2:page.mode==Trends?3:-1;
+        QString order=tabsOrder();current=-1;
+        for(int k=0;k<4;++k){
+            if(k>=order.size()){tabs<<QString();continue;}
+            Screen t=homePage(order.at(k).digitValue());
+            tabs<<t.title;
+            if(t.mode==page.mode||(t.mode==Zones&&page.mode==Region))current=k;
+        }
     }
     QStringList labels;
     labels<<(history.isEmpty()?QString("BiliBerry 10"):cn("‹   返回"))<<cn("搜索")<<cn("我的")<<cn("更多")<<tabs;
     for(int i=0;i<Cell;++i){
-        buttons[i]->setVisible(i>=Tab0||!embedded);
+        buttons[i]->setVisible((i>=Tab0||!embedded)&&!labels[i].isEmpty());
         Box r=i<Tab0?grid.head[i]:grid.tabs[i-Tab0];
         put(buttons[i],r);
         bool accent=i==Back||(i==Tab0+current&&current>=0);
@@ -502,7 +509,7 @@ void Browser::highlight(){
         if(tiles[i].index<0)continue;
         bool picked=page.rowFocus&&tiles[i].index==page.pick;
         tiles[i].box->setBackground(Color::fromARGB(picked?selected:card));
-        tiles[i].sub->textStyle()->setColor(Color::fromARGB(picked?0xffffdce9:muted));
+        tiles[i].sub->textStyle()->setColor(Color::fromARGB(picked?white:muted));
     }
     repaintBar();
 }
@@ -691,14 +698,15 @@ void Browser::tab(int i){
         else choose(Home);
         return;
     }
-    const Mode modes[]={Hot,Zones,Ranking,Trends};
-    const char *tabs[]={"热门视频","分区","全站榜单","热搜"};
-    if(page.mode==modes[i]){viewport->scrollToPoint(0,0,ScrollAnimation::Smooth);return;}
-    for(int j=0;j<4;++j)if(page.mode==modes[j])savedTabs[j]=page;
-    if(i==0)history.clear();
-    Screen to=savedTabs.take(i);
-    if(to.title.isEmpty())to=Screen(modes[i],cn(tabs[i]));
-    show(to,i!=0&&history.isEmpty());
+    QString order=tabsOrder();
+    if(i<0||i>=order.size())return;
+    int digit=order.at(i).digitValue();
+    Screen target=homePage(digit);
+    if(page.mode==target.mode){viewport->scrollToPoint(0,0,ScrollAnimation::Smooth);return;}
+    for(int n=1;n<=9;++n)if(page.mode==homePage(n).mode)savedTabs[n-1]=page;
+    if(digit==1)history.clear();
+    Screen to=savedTabs.take(digit-1);
+    show(to.title.isEmpty()?target:to,digit!=1&&history.isEmpty());
 }
 void Browser::choose(int action){
     if(!active||!w||clearing)return;
@@ -731,7 +739,7 @@ void Browser::choose(int action){
         else if(embedded&&page.mode==View)panel(0);
         else if(page.mode==Recent)recent();
         else if(!page.route().isEmpty()){
-            Screen fresh(page.mode,page.title,page.id,page.extra);fresh.sort=page.sort;fresh.body=page.body;
+            Screen fresh(page.mode,page.title,page.id,page.extra);fresh.category=page.category;fresh.sort=page.sort;fresh.body=page.body;
             fetch(fresh);
         }
         else if(page.mode==Search)suggest(input->text());
@@ -789,7 +797,7 @@ void Browser::more(){
     if(!active||clearing)return;
     clearing=true;
     SystemListDialog *p=new SystemListDialog(this);
-    p->setTitle(cn("更多    ·    " APP_VERSION));
+    p->setTitle(cn("更多")+"    ·    " APP_VERSION);
     p->appendItem(cn("继续上次播放"));
     p->appendItem(cn("切换列表 / 双列 / 三列 / 紧凑"),!page.simple());
     p->appendItem(cn("刷新"));
@@ -799,6 +807,7 @@ void Browser::more(){
     p->appendItem(cn("清理封面缓存"));
     p->appendItem(cn("清空本机观看历史"));
     p->appendItem(cn("离线视频"));
+    p->appendItem(cn("设置"));
     if(page.mode==Posts||page.mode==Activities)p->appendItem(cn("所选动态 · 全文、配图与评论"),!page.items.isEmpty());
     p->confirmButton()->setLabel(cn("打开"));
     p->cancelButton()->setLabel(cn("取消"));
@@ -818,7 +827,8 @@ void Browser::menuDone(){
     case 5:emit update();break;
     case 6:photos.clear();message=cn("已清理封面缓存");repaintBar();break;
     case 8:emit offlineMenu();break;
-    case 9:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
+    case 9:emit options();break;
+    case 10:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
     case 7:{
         clearing=true;
         SystemDialog *confirm=new SystemDialog(this);
@@ -902,7 +912,9 @@ void Browser::refreshList(){choose(Reload);}
 void Browser::identity(){
     release();clearPhotos();photos.clear();history.clear();savedTabs.clear();
     page=Screen(Hot,cn("热门视频"));
-    if(active)mine();
+    if(active&&account->logged()){
+        const int ids[]={5,6,1,7,8,9};show(homePage(ids[qBound(0,prefs->value("start").toInt(),5)]),false);
+    }else if(active)mine();
 }
 void Browser::loginState(){
     if(!qr||page.mode!=Mine||!active)return;
@@ -977,4 +989,30 @@ void Browser::contextDone(){
     }else if(i==3&&(page.mode==Responses||page.mode==Thread)){
         (new Community(account))->reply(page.id,page.category,page.mode==Thread?page.extra:it.extra,it.extra,it.sub);
     }
+}
+
+QString Browser::tabsOrder()const{
+    return account->logged()?choices::tabs(prefs->value("tabs","1234").toString()):QString("1234");
+}
+Screen Browser::homePage(int digit)const{
+    const Mode modes[]={Hot,Zones,Ranking,Trends,Recommend,Activities,Folders,Later,Cloud};
+    const char *names[]={"热门","分区","榜单","热搜","推荐","动态","收藏","稍后","历史"};
+    int i=qBound(1,digit,9)-1;
+    return Screen(modes[i],cn(names[i]),i==6?account->mid:QString());
+}
+void Browser::theme(){
+    bool light=prefs->value("light").toBool();
+    base=light?0xfff4f5fa:0xff11121b;card=light?0xffffffff:0xff232534;
+    rose=light?0xffac144a:0xffff95bc;muted=light?0xff495169:0xffc2c6dc;
+    white=light?0xff1b1d2c:0xfffbfaff;selected=light?0xffffd7e5:0xff502940;
+    root->setBackground(Color::fromARGB(base));sheet->setBackground(Color::fromARGB(base));
+    endBox->setBackground(Color::fromARGB(base));underline->setBackground(Color::fromARGB(rose));
+    counter->textStyle()->setColor(Color::fromARGB(rose));caption->textStyle()->setColor(Color::fromARGB(muted));
+    endText->textStyle()->setColor(Color::fromARGB(muted));
+    for(int j=0;j<=shelf::MaxCells;++j){
+        Tile &t=tiles[j];t.box->setBackground(Color::fromARGB(card));
+        t.name->textStyle()->setColor(Color::fromARGB(white));t.sub->textStyle()->setColor(Color::fromARGB(muted));
+        t.badge->textStyle()->setColor(Color::fromARGB(0xffffffff));
+    }
+    if(active&&w>0)render();
 }

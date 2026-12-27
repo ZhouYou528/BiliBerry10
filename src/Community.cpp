@@ -39,6 +39,7 @@ void Community::reply(QString id,int category,QString r,QString p,QString text){
     if(!start(id))return;
     if((category!=1&&category!=11&&category!=12&&category!=17)||
        ((!r.isEmpty()||!p.isEmpty())&&(!number(r)||!number(p)))){done(trc("评论目标无效"));return;}
+    if(a->youth()){done(trc("青少年模式无法发言"));return;}
     type=category;root=r;parent=p;kind=Reply;
     SystemPrompt *d=new SystemPrompt(this);d->setTitle(trc(r.isEmpty()?"发表评论":"回复评论"));
     d->setBody(text.left(280));d->inputField()->setMaximumLength(200);
@@ -105,7 +106,7 @@ void Community::received(){
         bool liked=data.value("like").toBool(),saved=data.value("favorite").toBool();
         unsigned flags=allowed(n,cap,liked,saved);
         const char *titles[]={"点赞","取消点赞","投 1 枚硬币","投 1 枚硬币并点赞","一键三连（可消耗 2 枚硬币）","管理收藏夹"};
-        for(int i=Like;i<=Folder;++i)if(flags&(1u<<i))add(i,trc(titles[i]));
+        for(int i=Like;i<=Folder;++i)if((flags&(1u<<i))&&(!a->youth()||!costs(i)))add(i,trc(titles[i]));
         if(flags&(1u<<Later))add(Later,trc("管理稍后再看"));
         present(trc(liked?"已赞":"未赞")+trc(" · 已投 %1 币").arg(n)+trc(saved?" · 已收藏":" · 未收藏"));
     }else if(phase==Relation){
@@ -151,6 +152,7 @@ void Community::confirmed(){
     if(costs(kind))read(Visitor);else post();
 }
 void Community::post(){
+    if(a->youth()&&(kind==Reply||costs(kind))){done(trc("青少年模式已限制此操作"));return;}
     if(sent||!a->logged()||a->mid!=owner){done(trc("授权已变化"));return;}
     QByteArray id=target.toAscii(),form="aid="+id;QString path;
     switch(kind){

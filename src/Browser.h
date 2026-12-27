@@ -37,11 +37,13 @@ signals:
     void play(QString id,int index);
     void update();
     void offlineMenu();
+    void options();
     void cloudVideo(QString id,QString cid,int index,int ms);
 private slots:
     void tap();
     void loginState();
     void identity();
+    void theme();
     void logoutDone();
     void scrolled(QRectF rect,float zoom);
     void settled(QRectF rect,float zoom);
@@ -117,6 +119,8 @@ private:
     void repaintBar();
     void choose(int action);
     void tab(int action);
+    QString tabsOrder()const;
+    discover::Screen homePage(int digit)const;
     void open(const discover::Item &item);
     void window(bool force=false);
     void extend();

@@ -28,7 +28,7 @@ using namespace bb::system;
 using namespace layout;
 static const unsigned bg=0xff11121b,panel=0xff262839,soft=0xffbabed5,fg=0xfff8f8ff,
                       rose=0xffff92b5,ink=0xff35112b,mint=0xff84e4c0;
-static QString cn(const char *s){return QString::fromUtf8(s);}
+static QString cn(const char *s){return Preferences::label(s);}
 static QString stamp(int ms){
     int sec=ms/1000;
     QString s=QString("%1:%2").arg((sec/60)%60,2,10,QChar('0')).arg(sec%60,2,10,QChar('0'));
@@ -93,6 +93,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     attach(scene,root);root->setVisible(false);
     cloudPosition=-1;
     account=new Account(&prefs,this);
+    options=new Preferences(&prefs,account,this);
     browser=new Browser(&prefs,dpi,this,account);
     attach(scene,browser->root);
     connect(browser,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
@@ -163,6 +164,13 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
         captions[i]=label(keys[i],cn(actions[i]),i==Play?ink:i==AutoPlay?rose:fg,true,1);
         hit(keys[i],i);
     }
+    connect(browser,SIGNAL(options()),options,SLOT(show()));
+    connect(options,SIGNAL(changed()),browser,SLOT(theme()));
+    connect(options,SIGNAL(changed()),info,SLOT(theme()));
+    connect(options,SIGNAL(changed()),this,SLOT(applyOptions()));
+    connect(options,SIGNAL(info(QString)),browser,SLOT(status(QString)));
+    connect(options,SIGNAL(info(QString)),this,SLOT(tell(QString)));
+    applyOptions();
     engine->moveToThread(&thread);
     connect(&thread,SIGNAL(finished()),engine,SLOT(deleteLater()));
     connect(this,SIGNAL(start(int,QUrl,QString,QString,int,int)),engine,SLOT(open(int,QUrl,QString,QString,int,int)));
@@ -178,7 +186,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     connect(&stream,SIGNAL(fault(QString)),this,SLOT(streamError(QString)));
     connect(&updater,SIGNAL(status(QString)),this,SLOT(updateStatus(QString)));
     connect(&updater,SIGNAL(installing()),this,SLOT(prepareInstall()));
-    connect(&heartbeat,SIGNAL(timeout()),this,SLOT(watch()));
+    connect(&heartbeat,SIGNAL(timeout()),this,SLOT(heartbeatTick()));
     heartbeat.start(500);
     LayoutUpdateHandler *handler=new LayoutUpdateHandler(scene);
     connect(handler,SIGNAL(layoutFrameChanged(QRectF)),this,SLOT(resize(QRectF)));
@@ -315,6 +323,7 @@ void Player::toggleCaption(){
 }
 bool Player::allowed(int ms,const Note &note)const{
     if(hideFixed&&note.mode>=4)return false;
+    for(int j=0;j<options->filters.size();++j)if(note.text.contains(options->filters[j],Qt::CaseInsensitive))return false;
     for(int i=0;i<blocked.size();++i)if(note.text.contains(blocked[i],Qt::CaseInsensitive))return false;
     if(hideRepeats){
         QMap<int,Note>::const_iterator it=catalog.cues.lowerBound(ms);
@@ -355,7 +364,7 @@ void Player::renderComments(){
         if(motion.cue==position-delta)return;
         motion.cue=position-delta;
         comment->setVisible(false);status->setVisible(false);ticker->setVisible(true);
-        ticker->textStyle()->setColor(Color::fromARGB(color));ticker->setText(value);return;
+        ticker->textStyle()->setColor(Color::fromARGB(prefs.value("light").toBool()?0xff75133a:color));ticker->setText(value);return;
     }
     bool fixed=mode>=4;
     bool moving=!fixed&&phase==Playing&&!buffering&&advance.elapsed()<450;
@@ -434,6 +443,7 @@ void Player::save(){
     prefs.sync();
 }
 void Player::load(bool offline,const QString &id,int page,bool resume){
+    if(options->resting()){fail(cn("青少年模式 · 休息 5 分钟"));return;}
     syncProgress(true);save();
     if(cloudPosition<0)catalog.requestedCid.clear();
     synced.start();
@@ -617,11 +627,14 @@ void Player::clicked(){
     else if(action==MoreTools)menu();
     else if(action==AutoPlay){autoNext=!autoNext;prefs.setValue("autoplay",autoNext);controls();}
     else if(action==FullMode)fullscreen();
-    else invoke(action);
+    else if(action==Backward||action==Forward){
+        int bar=prefs.value("bar").toInt();
+        invoke(bar==1?(action==Backward?Quieter:Louder):bar==2?(action==Backward?Previous:Next):action);
+    }else invoke(action);
 }
 void Player::press(KeyEvent *e){
     if(browsing||dialog)return;
-    QString k=e->unicode().toLower();
+    QString k=options->physical(e->unicode().toLower());
     if(k=="x"||e->key()==KEYCODE_ESCAPE||e->key()==KEYCODE_BACKSPACE){
         if(full||!info->popPanel())browse();
         return;
@@ -660,6 +673,7 @@ void Player::invoke(int choice){
     if(choice==Input){prompt(false);return;}
     if(choice==Local){load(!local,bv,index,true);return;}
     if(choice==Play){
+        if(options->resting()&&phase!=Playing){tell(cn("青少年模式 · 休息 5 分钟"));return;}
         if(phase==Starting||phase==Fetching){
             ++generation;catalog.cancel();stream.close();emit stop();
             phase=Idle;controls();
@@ -763,6 +777,7 @@ void Player::menu(){
     p->appendItem(cn("视频合集"));
     p->appendItem(listen?cn("关闭后台听"):cn("开启后台听（本次）"));
     p->appendItem(cn("下载当前分 P"),!local&&bv==catalog.bv);
+    p->appendItem(cn("设置"));
     p->confirmButton()->setLabel(cn("确定"));
     p->cancelButton()->setLabel(cn("取消"));
     connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(menuDone()));
@@ -781,6 +796,7 @@ void Player::menuDone(){
     else if(action==11)toggleCaption();
     else if(action==12)timing();
     else if(action==13)info->panel(4);
+    else if(action==16)options->show();
     else if(action==15&&!local&&bv==catalog.bv)downloads->add(catalog);
     else if(action==14){listen=!listen;tell(listen?cn("允许后台听"):cn("切后台暂停"));}
 }
@@ -795,7 +811,7 @@ void Player::readStyles(){
     bottom=prefs.value("bottom",false).toBool();
     hideRepeats=prefs.value("unique",false).toBool();
     hideFixed=prefs.value("scrollOnly",false).toBool();
-    blocked=prefs.value("blocked").toStringList().mid(0,10);
+    blocked=prefs.value("blocked").toStringList().mid(0,20);
     comment->setOpacity((50+25*opacity)/100.f);
     ticker->setOpacity((50+25*opacity)/100.f);
 }
@@ -845,7 +861,7 @@ void Player::styleDone(){
 void Player::block(){
     SystemPrompt *p=new SystemPrompt(this);dialog=true;
     p->setTitle(cn("屏蔽词"));
-    p->setBody(cn("空格分隔，最多 10 个。清空后不再过滤关键词。"));
+    p->setBody(cn("空格或逗号分隔，最多 20 个。"));
     p->inputField()->setMaximumLength(160);
     p->inputField()->setDefaultText(blocked.join(" "));
     p->confirmButton()->setLabel(cn("保存"));p->cancelButton()->setLabel(cn("取消"));
@@ -856,7 +872,7 @@ void Player::blockDone(){
     SystemPrompt *p=static_cast<SystemPrompt*>(sender());
     dialog=false;p->deleteLater();focus();
     if(p->result()!=SystemUiResult::ConfirmButtonSelection)return;
-    blocked=p->inputFieldTextEntry().simplified().split(' ',QString::SkipEmptyParts).mid(0,10);
+    blocked=p->inputFieldTextEntry().replace(',',' ').replace(QChar(0xff0c),' ').simplified().split(' ',QString::SkipEmptyParts).mid(0,20);
     prefs.setValue("blocked",blocked);prefs.sync();hideComment();renderComments();
 }
 void Player::timeline(){
@@ -894,4 +910,30 @@ void Player::inactive(){
 void Player::foreground(){
     background=false;downloads->hold(!browsing);
     if(!browsing){focus();renderComments();}
+}
+
+void Player::applyOptions(){
+    bool light=prefs.value("light").toBool();
+    unsigned paper=light?0xfff4f5fa:bg,primary=light?0xff1b1d2c:fg,accent=light?0xffac144a:rose;
+    scene->setBackground(Color::fromARGB(paper));root->setBackground(Color::fromARGB(paper));
+    track->setBackground(Color::fromARGB(paper));brand->textStyle()->setColor(Color::fromARGB(accent));
+    clockText->textStyle()->setColor(Color::fromARGB(primary));
+    status->textStyle()->setColor(Color::fromARGB(light?0xff125448:mint));
+    brand->setText(cn("‹  返回"));
+    for(int i=0;i<Actions;++i){
+        keys[i]->setBackground(Color::fromARGB(i==Play?rose:light?0xffe6e6ef:i==AutoPlay?0xff412638:panel));
+        captions[i]->textStyle()->setColor(Color::fromARGB(i==Play?ink:i==AutoPlay?accent:primary));
+    }
+    captions[FullMode]->setText(cn("全屏"));captions[MoreTools]->setText(cn("更多"));
+    int bar=prefs.value("bar").toInt();
+    captions[Backward]->setText(cn(bar==1?"Vol −":bar==2?"上一 P":"−10 秒"));
+    captions[Forward]->setText(cn(bar==1?"Vol +":bar==2?"下一 P":"+10 秒"));
+    if(!browsing)controls();
+}
+void Player::heartbeatTick(){
+    if(options->tick(phase==Playing&&!buffering&&advance.elapsed()<1500)){
+        emit command(generation,Engine::Pause,0);
+        tell(cn(options->youth()?"青少年模式 · 休息 5 分钟":"休息提醒 · 已暂停"));
+    }
+    watch();
 }

@@ -8,6 +8,7 @@
 #include "Playback.h"
 #include "Browser.h"
 #include "Downloads.h"
+#include "Preferences.h"
 #include <bb/cascades/TranslateTransition>
 #include <QThread>
 #include <QSettings>
@@ -54,6 +55,8 @@ private slots:
     void checkUpdate();
     void menuDone();
     void chrome();
+    void applyOptions();
+    void heartbeatTick();
     void inactive();
     void foreground();
     void styleDone();
@@ -62,6 +65,7 @@ private slots:
     void tell(QString value);
 private:
     ui::Container *root;
+    Preferences *options;
     Downloads *downloads;
     QString offlineFile;
     int offlineMs;

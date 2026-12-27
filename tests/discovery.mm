@@ -1,3 +1,4 @@
+#include "Choices.h"
 // Feed the Qt 4 discovery model real JSON without a handset or a network.
 // Only for the macOS host. This file is never shipped in the BAR.
 #import <Foundation/Foundation.h>
@@ -29,6 +30,10 @@ static QVariant load(NSString *path){
 int main(int argc,char **argv){
     @autoreleasepool {
         assert(argc==2);
+        assert(choices::tabs("557912")=="5791"&&choices::tabs("a")=="1234");
+        assert(choices::assign("fal",0,'l')=="laf"&&choices::assign("fal",0,'m')=="fal");
+        assert(!choices::due(1199999,20)&&choices::due(1200000,20)&&!choices::due(3600000,0));
+        puts("PASS settings tabs, key swaps, breaks");
         Screen discussion(Responses,"","123");discussion.category=17;assert(discussion.route().contains("type=17&"));
         discussion.category=4;assert(discussion.route().isEmpty());
         QString term=QString::fromUtf8("黑莓 &?#");

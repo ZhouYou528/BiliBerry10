@@ -1,5 +1,16 @@
 # BiliBerry 10 测试记录
 
+## 0.8.0.1 · 外观与播放设置 · 原生开发测试版
+
+[下载 0.8.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.8.0.1/BiliBerry10-0.8.0.1.bar) · 381,446 字节
+
+SHA-256 `4f030b56d0c1bb1da05ba3da5c864384286376b54f2d98a957a59f8e55b3b6f6`
+
+相较于 0.7.0.1 测试版
+
+- 增加深浅色、三种主要菜单语言、登录启动页、标签排序、播放键位和播放栏设置。
+- 扩充弹幕词表，加入账号临时过滤、青少年限制及休息提醒。
+
 ## 0.7.0.1 · 离线视频 · 原生开发测试版
 
 [下载 0.7.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.7.0.1/BiliBerry10-0.7.0.1.bar) · 370,267 字节

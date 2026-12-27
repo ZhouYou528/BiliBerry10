@@ -10,6 +10,7 @@ public:
     QString qr,message,mid;
     QVariantMap profile;
     bool logged()const;
+    bool youth()const{return prefs->value("youth").toBool();}
     void begin(bool remember);
     void unlock();
     void forget();

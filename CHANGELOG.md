@@ -1,5 +1,16 @@
 # BiliBerry 10 测试记录
 
+## 0.9.0.1 · 诊断与更新 · 原生开发测试版
+
+[下载 0.9.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.9.0.1/BiliBerry10-0.9.0.1.bar) · 387,176 字节
+
+SHA-256 `956651c7fcec5ab10c0e87b3eda3ccbfbf29ae60c930101e75d0649a4f2f1323`
+
+相较于 0.8.0.1 测试版
+
+- 增加自检、网络诊断和限量事件日志，可导出至下载目录。
+- 分离正式和公开测试清单，加入管理员入口、启动检查及同版更新说明，继续兼容旧客户端。
+
 ## 0.8.0.1 · 外观与播放设置 · 原生开发测试版
 
 [下载 0.8.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.8.0.1/BiliBerry10-0.8.0.1.bar) · 381,446 字节

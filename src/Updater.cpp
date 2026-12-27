@@ -1,3 +1,4 @@
+#include "Channel.h"
 #include "Updater.h"
 #include <bb/system/InvokeRequest>
 #include <bb/system/InvokeTargetReply>
@@ -28,7 +29,7 @@ void UpdateFetch::append(const char *data,int count){
     if(maximum>512&&percent!=last){last=percent;emit progressChanged(percent);}
 }
 bool UpdateFetch::cancelled(){return stopFlag.fetchAndAddAcquire(0)!=0;}
-Updater::Updater():step(Idle),reply(0),job(0),shared(false){
+Updater::Updater():step(Idle),reply(0),job(0),shared(false),beta(true),quiet(false){
     timer.setSingleShot(true);
     connect(&timer,SIGNAL(timeout()),this,SLOT(timeout()));
 }
@@ -45,10 +46,12 @@ void Updater::release(){
         reply->deleteLater();reply=0;
     }
 }
-void Updater::check(){
+void Updater::check(bool testing,bool silent){
+    if(step==Check&&!silent&&beta==testing){quiet=false;emit status(cn("正在检查更新"));return;}
     if(step!=Idle)return;
-    emit status(cn("正在检查更新"));
-    request(Check,"latest.txt?t="+QString::number(QDateTime::currentDateTime().toTime_t()));
+    beta=testing;quiet=silent;
+    if(!silent)emit status(cn("正在检查更新"));
+    request(Check,QString::fromLatin1(channel::manifest(beta))+"?t="+QString::number(QDateTime::currentDateTime().toTime_t()));
 }
 void Updater::request(Step stage,const QString &target){
     step=stage;bytes.clear();path=target;
@@ -69,6 +72,8 @@ void Updater::nativeDone(){
     if(!job||sender()!=job)return;
     UpdateFetch *done=job;job=0;
     done->wait();done->deleteLater();
+    emit audit(step==Download,int(done->http?done->http:-int(done->result)));
+    if(done->http==404&&step==Check&&!beta&&!done->verify){show(cn("尚未发布 BB10 正式版。"));return;}
     if(done->overflow){show(cn("更新响应过大，已停止。"));return;}
     CURLcode result=done->result;
     if(result==CURLE_OK&&done->http==200&&done->verify==0){
@@ -83,7 +88,7 @@ void Updater::nativeDone(){
     // Never retry a certificate error, an HTTP response or a partial BAR.
     if(!done->http&&!done->received&&(result==CURLE_SSL_CONNECT_ERROR||result==CURLE_SSL_CIPHER||
        result==CURLE_COULDNT_CONNECT||result==CURLE_FAILED_INIT||result==CURLE_UNKNOWN_OPTION)){
-        emit status(cn("尝试备用安全连接"));qtRequest();return;
+        if(!quiet)emit status(cn("尝试备用安全连接"));qtRequest();return;
     }
     show(cn("GitHub 更新连接失败。\n")+nativeReason);
 }
@@ -140,7 +145,8 @@ void Updater::complete(){
     if(!reply||sender()!=reply)return;
     if(!tlsProblem.isEmpty()){show(tlsProblem);return;}
     int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if(code==404&&step==Check){show(cn("尚未收到 BB10 更新清单，请稍后再试。"));return;}
+    emit audit(step==Download,code);
+    if(code==404&&step==Check){show(cn(beta?"尚未收到 BB10 更新清单，请稍后再试。":"尚未发布 BB10 正式版。"));return;}
     if(code!=200||reply->error()!=QNetworkReply::NoError){
         show(reply->error()==QNetworkReply::SslHandshakeFailedError?
             cn("GitHub TLS 握手失败。\n")+nativeReason+" / Qt "+QString::number(int(reply->error())):
@@ -160,7 +166,7 @@ void Updater::process(){
         QString note=QString::fromUtf8(update.note);
         if(note.length()>48||note.toUtf8()!=QByteArray(update.note)){show(cn("更新说明无效。"));return;}
         int cmp=update.next.compare(current);
-        if(cmp<=0){show(cmp==0?cn("已是最新测试版。"):cn("本机版本更新，无需降级。"));return;}
+        if(cmp<=0){show((cmp==0?cn("当前已是最新版本。"):cn("本机版本更新，无需降级。"))+"\n"+update.version+"  "+note);return;}
         fileName="BiliBerry10-"+QString::fromLatin1(update.version)+".bar";
         show(cn("新版本 %1    ·    %2 KiB\n\n%3\n\n校验后将打开 BAR Installer。")
              .arg(update.version).arg((update.bytes+1023)/1024).arg(note),true);
@@ -175,9 +181,10 @@ void Updater::timeout(){
 }
 void Updater::show(const QString &text,bool ask){
     release();bytes=QByteArray();
-    step=ask?Ask:Info;
+    if(quiet&&!ask){step=Idle;quiet=false;return;}
+    quiet=false;step=ask?Ask:Info;
     SystemDialog *box=new SystemDialog(this);
-    box->setTitle(cn("软件更新    ·    当前 ") + APP_VERSION);
+    box->setTitle(cn(beta?"测试通道 · 当前 ":"正式通道 · 当前 ") + APP_VERSION);
     box->setBody(text);
     box->confirmButton()->setLabel(ask?cn("下载并安装"):cn("知道了"));
     box->cancelButton()->setLabel(ask?cn("取消"):QString());

@@ -93,6 +93,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     attach(scene,root);root->setVisible(false);
     cloudPosition=-1;
     account=new Account(&prefs,this);
+    diagnostics=new Diagnostics(&prefs,this);
     options=new Preferences(&prefs,account,this);
     browser=new Browser(&prefs,dpi,this,account);
     attach(scene,browser->root);
@@ -164,6 +165,10 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
         captions[i]=label(keys[i],cn(actions[i]),i==Play?ink:i==AutoPlay?rose:fg,true,1);
         hit(keys[i],i);
     }
+    connect(browser,SIGNAL(diagnostics()),diagnostics,SLOT(show()));
+    connect(diagnostics,SIGNAL(check()),this,SLOT(checkUpdate()));
+    connect(&updater,SIGNAL(audit(int,int)),diagnostics,SLOT(otaEvent(int,int)));
+    QTimer::singleShot(6000,this,SLOT(autoCheck()));
     connect(browser,SIGNAL(options()),options,SLOT(show()));
     connect(options,SIGNAL(changed()),browser,SLOT(theme()));
     connect(options,SIGNAL(changed()),info,SLOT(theme()));
@@ -208,13 +213,17 @@ Player::~Player(){
     thread.quit();thread.wait();
 }
 void Player::focus(){if(!browsing)root->requestFocus();}
-void Player::checkUpdate(){updater.check();}
+void Player::checkUpdate(){updater.check(diagnostics->testFeed());}
+void Player::autoCheck(){
+    if(browsing&&!background&&!dialog&&account->qr.isEmpty())updater.check(diagnostics->testFeed(),true);
+}
 void Player::browse(){
     if(browsing||dialog)return;
     cloudPosition=-1;catalog.requestedCid.clear();
     if(full){fullscreen();return;}
     subtitles=false;subtitle.clear();
     info->suspend();info->root->setVisible(false);
+    diagnostics->log(Diagnostics::Stop,position,duration);
     syncProgress(true);listen=false;save();++generation;phase=Idle;position=duration=0;preview=-1;
     hideComment();video->setVisible(false);
     catalog.cancel();stream.close();emit stop();
@@ -452,6 +461,7 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     subtitles=false;subtitle.clear();
     info->suspend();info->root->setVisible(false);
     downloads->hold(true);if(!offline)offlineFile.clear();
+    diagnostics->log(offline?Diagnostics::Offline:Diagnostics::Online);
     local=offline;bv=id;index=page;
     position=duration=0;preview=-1;firstFrame=-1;buffering=false;
     viewMs=urlMs=-1;partLine.clear();
@@ -501,6 +511,7 @@ void Player::ready(QList<QUrl> sources,int size,int ms){
 }
 void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting){
     if(id!=generation||phase==Finished||phase==Failed)return;
+    if(buffering!=waiting)diagnostics->log(Diagnostics::Buffer,waiting?1:0,ms);
     buffering=waiting;
     if(length>0&&length<=86400000)duration=length;
     if(!size.isEmpty()&&size!=dimensions){dimensions=size;fit();}
@@ -513,7 +524,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     bool changed=ms>=0&&ms<=86400000&&ms!=position;
     if(changed){
         advance.restart();position=ms;
-        if(firstFrame<0&&ms>0)firstFrame=int(launch.elapsed());
+        if(firstFrame<0&&ms>0){firstFrame=int(launch.elapsed());diagnostics->log(Diagnostics::FirstClock,firstFrame,urlMs);}
     }
     if(phase==Playing||phase==Paused){
         syncProgress(before!=Paused&&phase==Paused);
@@ -524,6 +535,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     }
 }
 void Player::fail(QString text){
+    diagnostics->log(Diagnostics::Failure,int(phase),position);
     cloudPosition=-1;catalog.requestedCid.clear();
     save();
     if(!local)catalog.invalidateSource();
@@ -533,6 +545,7 @@ void Player::fail(QString text){
 }
 void Player::streamError(QString text){problem=text;tell(text);}
 void Player::issue(int id,int action,int code){
+    if(id==generation)diagnostics->log(Diagnostics::EngineError,action,code);
     if(generation!=id)return;
     if(action<0){
         QString why=problem;
@@ -669,7 +682,7 @@ void Player::press(KeyEvent *e){
 void Player::invoke(int choice){
     if(dialog)return;
     focus();
-    if(choice==Update){updater.check();return;}
+    if(choice==Update){checkUpdate();return;}
     if(choice==Input){prompt(false);return;}
     if(choice==Local){load(!local,bv,index,true);return;}
     if(choice==Play){

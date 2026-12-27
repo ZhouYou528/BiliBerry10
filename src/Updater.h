@@ -31,12 +31,13 @@ class Updater : public QObject {
 public:
     Updater();
     ~Updater();
-    void check();
+    void check(bool testing,bool silent=false);
     static bool initNetwork();
     static void cleanupNetwork();
 signals:
     void status(QString message);
     void installing();
+    void audit(int step,int code);
 private slots:
     void tlsErrors(const QList<QSslError> &errors);
     void read();
@@ -57,7 +58,7 @@ private:
     ota::Info update;
     QByteArray bytes;
     QString fileName,tlsProblem,path,nativeReason;
-    bool shared;
+    bool shared,beta,quiet;
     void request(Step stage,const QString &path);
     void qtRequest();
     void process();

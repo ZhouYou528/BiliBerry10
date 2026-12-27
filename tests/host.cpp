@@ -1,3 +1,4 @@
+#include "Channel.h"
 #include "OfflinePolicy.h"
 #include "Actions.h"
 #include "Layout.h"
@@ -102,7 +103,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.7.0.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
+    assert(old.parse("0.8.0.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -149,6 +150,10 @@ static void playerTests(){
     puts("PASS motion cadence, pause, drift, seek, volume migration, prefix handoff and bounded gzip");
 }
 int main(int argc,char **argv){
+    assert(!channel::testing(false,false,true)&&channel::testing(false,true,true));
+    assert(channel::testing(true,false,true)&&!channel::testing(true,true,false));
+    assert(!strcmp(channel::manifest(false),"stable.txt")&&!strcmp(channel::manifest(true),"latest.txt"));
+    puts("PASS channel public, admin, preference, manifest");
     assert(offline::space(100,0,20000000,800)&&!offline::space(1,500,20000000,501));
     assert(!offline::space(0,0,100,30)&&offline::format("0000ftyp0000",12)&&!offline::format("",0));
     assert(offline::response(206,10,20,true)&&!offline::response(206,10,20,false)&&!offline::response(200,10,20,true));

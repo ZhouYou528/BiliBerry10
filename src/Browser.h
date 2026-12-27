@@ -38,6 +38,7 @@ signals:
     void update();
     void offlineMenu();
     void options();
+    void diagnostics();
     void cloudVideo(QString id,QString cid,int index,int ms);
 private slots:
     void tap();

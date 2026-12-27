@@ -808,6 +808,7 @@ void Browser::more(){
     p->appendItem(cn("清空本机观看历史"));
     p->appendItem(cn("离线视频"));
     p->appendItem(cn("设置"));
+    p->appendItem(cn("诊断与更新"));
     if(page.mode==Posts||page.mode==Activities)p->appendItem(cn("所选动态 · 全文、配图与评论"),!page.items.isEmpty());
     p->confirmButton()->setLabel(cn("打开"));
     p->cancelButton()->setLabel(cn("取消"));
@@ -828,7 +829,8 @@ void Browser::menuDone(){
     case 6:photos.clear();message=cn("已清理封面缓存");repaintBar();break;
     case 8:emit offlineMenu();break;
     case 9:emit options();break;
-    case 10:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
+    case 10:emit diagnostics();break;
+    case 11:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
     case 7:{
         clearing=true;
         SystemDialog *confirm=new SystemDialog(this);

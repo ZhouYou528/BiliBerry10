@@ -9,6 +9,7 @@
 #include "Browser.h"
 #include "Downloads.h"
 #include "Preferences.h"
+#include "Diagnostics.h"
 #include <bb/cascades/TranslateTransition>
 #include <QThread>
 #include <QSettings>
@@ -53,6 +54,7 @@ private slots:
     void playFile(QString file,QString id,int part,int ms);
     void fromCloud(QString id,QString cid,int part,int ms);
     void checkUpdate();
+    void autoCheck();
     void menuDone();
     void chrome();
     void applyOptions();
@@ -65,6 +67,7 @@ private slots:
     void tell(QString value);
 private:
     ui::Container *root;
+    Diagnostics *diagnostics;
     Preferences *options;
     Downloads *downloads;
     QString offlineFile;

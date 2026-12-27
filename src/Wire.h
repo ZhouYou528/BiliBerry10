@@ -79,10 +79,10 @@ struct Cursor {
         }
     }
 };
-// Sample a single lane, one ordinary scrolling comment per six seconds.
+// Keep a bounded timeline. Display density and filters are applied separately.
 // Text references are valid only until the caller discards the response.
-struct Cue { int ms,len; const char *text; };
-enum { Span=360000, Lane=6000, Count=Span/Lane };
+struct Cue { int ms,len; const char *text; unsigned color,mode; };
+enum { Span=360000, Lane=2000, Count=Span/Lane };
 inline bool comments(const char *buf,int length,int offset,Cue *out){
     if(length<0||length>1048576||offset<0||offset>2147483647-Span)return false;
     for(int i=0;i<Count;++i)out[i].len=0;
@@ -94,19 +94,20 @@ inline bool comments(const char *buf,int length,int offset,Cue *out){
         if(tag!=10){if(!c.skip(tag))return false;continue;}
         Cursor e,field={0,0};
         if(!c.block(e))return false;
-        unsigned ms=0,mode=1;
+        unsigned ms=0,mode=1,color=0xffffff;
         while(e.p<e.end){
             if(!e.var(tag))return false;
             if(tag==16){if(!e.var(ms))return false;}
             else if(tag==24){if(!e.var(mode))return false;}
+            else if(tag==40){if(!e.var(color))return false;}
             else if(tag==58){if(!e.block(field))return false;}
             else if(!e.skip(tag))return false;
         }
-        if(ms<unsigned(offset)||ms>=unsigned(offset+Span)||mode<1||mode>3||
+        if(ms<unsigned(offset)||ms>=unsigned(offset+Span)||mode<1||mode>5||
            !field.p||field.p==field.end||field.end-field.p>256)continue;
         Cue &item=out[(ms-offset)/Lane];
         if(!item.len||item.ms>int(ms)){
-            item.ms=int(ms);
+            item.ms=int(ms);item.mode=mode;item.color=color&0xffffff;
             item.len=int(field.end-field.p);
             item.text=reinterpret_cast<const char*>(field.p);
         }

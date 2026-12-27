@@ -22,7 +22,7 @@ QUrl allowedMedia(const QString &value){
 }
 // The native player is a blocking HTTP client. It gets only an ephemeral
 // loopback URL. Only the authenticated HTTPS connection sees the CDN query.
-Stream::Stream(QNetworkAccessManager *net,QObject *parent):QObject(parent),requests(0),firstDataMs(-1),network(net),total(0),head(0){
+Stream::Stream(QNetworkAccessManager *net,QObject *parent):QObject(parent),requests(0),firstDataMs(-1),received(0),network(net),total(0),head(0){
     listener.setProxy(QNetworkProxy::NoProxy);
     listener.setMaxPendingConnections(4);
     connect(&listener,SIGNAL(newConnection()),this,SLOT(accept()));
@@ -49,7 +49,7 @@ QUrl Stream::open(const QString &id,const QList<QUrl> &sources,int length){
     // Start the one media connection while BB10 opens its native output.
     // Retain a bounded prefix for repeated probes, then hand off the same
     // live reply to a sequential reader without a second CDN round trip.
-    elapsed.start();firstDataMs=-1;
+    elapsed.start();firstDataMs=-1;received=0;
     head=network->get(mediaRequest(urls.first(),bv,0,total-1));
     head->setReadBufferSize(128*1024);
     connect(head,SIGNAL(readyRead()),this,SLOT(readHead()));
@@ -87,7 +87,7 @@ void Stream::readHead(){
     int room=qMin(int(playback::HeaderBytes),total)-prefix.size();
     if(room<=0)return;
     QByteArray block=head->read(room);
-    prefix.append(block);
+    prefix.append(block);received+=block.size();
     if(prefix.size()==total||(head->isFinished()&&!head->bytesAvailable())){cancelHead();return;}
     if(!block.isEmpty()){
         headTimeout.start(4500);
@@ -230,6 +230,7 @@ void Transfer::pump(){
     while(reply->bytesAvailable()>0&&client->bytesToWrite()<128*1024&&offset<=hi){
         QByteArray chunk=reply->read(qMin(32768,hi-offset+1));
         if(chunk.isEmpty())break;
+        server->received+=chunk.size();
         if(client->write(chunk)!=chunk.size()){dispose();return;}
         offset+=chunk.size();
         idle.start(12000);

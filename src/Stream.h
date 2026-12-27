@@ -18,6 +18,10 @@ public:
     QUrl open(const QString &id,const QList<QUrl> &sources,int length);
     void close();
     int requests,firstDataMs;
+    qint64 received;
+    int headSize()const{return prefix.size();}
+    int averageRate()const{return elapsed.isValid()&&elapsed.elapsed()>0?
+        int(received*1000/elapsed.elapsed()/1024):0;}
 signals:
     void fault(QString reason);
     void headChanged();

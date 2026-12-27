@@ -13,58 +13,71 @@ static bool overlaps(Box a,Box b){
     return a.x<b.end()&&b.x<a.end()&&a.y<b.bottom()&&b.y<a.bottom();
 }
 static void browserScreen(int w,int h){
-    for(int mode=0;mode<7;++mode){
+    Plan p;p.arrange(w,h);
+    Box pane=p.watch();
+    Box watch[]={p.logo,p.brand,p.frame,p.track,p.time,p.state,p.keys[Backward],p.keys[Play],
+        p.keys[Forward],p.keys[Comments],p.keys[MoreTools],p.keys[AutoPlay],p.keys[FullMode],pane};
+    for(unsigned i=0;i<sizeof(watch)/sizeof(Box);++i){
+        Box b=watch[i];
+        assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=w&&b.bottom()<=h);
+        for(unsigned j=0;j<i;++j)assert(!overlaps(b,watch[j]));
+    }
+    for(int mode=0;mode<10;++mode){
         shelf::Grid grid;
-        grid.arrange(w,h,mode%4,mode>=4,mode==5,mode==6);
-        Box boxes[23];int n=0;
+        bool embed=mode>=7,feature=mode==5||mode==8;
+        int width=embed?pane.w:w,height=embed?pane.h:h;
+        grid.arrange(width,height,mode%4,mode>=4&&mode!=7,feature,mode==6,embed);
+        Box boxes[10];int n=0;
         for(int i=0;i<4;++i){
-            boxes[n++]=grid.head[i];boxes[n++]=grid.tabs[i];boxes[n++]=grid.foot[i];
+            if(!embed)boxes[n++]=grid.head[i];
+            boxes[n++]=grid.tabs[i];
         }
-        boxes[n++]=grid.status;
-        if(mode==5)boxes[n++]=grid.hero;
-        assert(grid.size>0&&grid.size<=shelf::MaxCells);
-        for(int i=0;i<grid.size;++i)boxes[n++]=grid.cell[i];
+        if(!embed)boxes[n++]=grid.status;
+        boxes[n++]=grid.area;
         for(int i=0;i<n;++i){
             Box b=boxes[i];
-            assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=w&&b.bottom()<=h);
+            assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=width&&b.bottom()<=height);
             for(int j=0;j<i;++j)assert(!overlaps(b,boxes[j]));
+        }
+        const int count=127;
+        int bottom=grid.extent(count)-grid.area.h;
+        assert(grid.nearEnd(bottom,count)&&!grid.nearEnd(0,count));
+        int offset[]={0,grid.pitch+5,bottom/2,bottom};
+        for(int k=0;k<4;++k){
+            int y=offset[k],first=grid.first(y),last=grid.last(y,count);
+            assert(first>=0&&last-first<=shelf::MaxCells&&last<=count);
+            if(first>0)assert(grid.cell(first-1).bottom()<=y);
+            if(last<count)assert(grid.cell(last).y>=y+grid.area.h);
+            for(int i=first;i<last;++i){
+                Box b=grid.cell(i);
+                assert(b.x>=0&&b.end()<=grid.area.w&&b.y>=grid.hero.bottom());
+                if(i)assert(!overlaps(b,grid.cell(i-1)));
+                if(i>=grid.cols)assert(!overlaps(b,grid.cell(i-grid.cols)));
+            }
         }
     }
 }
 static void browserChecks(){
-    for(int size=1;size<=9;++size)for(int count=1;count<125;++count){
-        for(int row=0;row<count;++row){
-            int pick=row,first=shelf::first(row,size);
-            assert(first<=row&&row<first+size);
-            shelf::Flip result=shelf::turn(pick,count,size,1,false,1);
-            if(first+size>=count){
-                assert(result==shelf::Stay&&pick==row);
-                assert(shelf::turn(pick,count,size,1,true,1)==shelf::FetchNext&&pick==row);
-            }else{
-                assert(result==shelf::Repaint&&pick==first+size);
-                assert(shelf::turn(pick,count,size,1,false,-1)==shelf::Repaint&&pick==first);
-            }
-            pick=row;
-            result=shelf::turn(pick,count,size,2,false,-1);
-            if(!first)assert(result==shelf::FetchPrevious&&pick==row);
-            else assert(result==shelf::Repaint&&pick==first-size);
+    shelf::Grid grid;
+    for(int style=0;style<4;++style){
+        grid.arrange(1440,1440,style,false,false,false);
+        int y=0;
+        for(int i=0;i<1200;++i){
+            y=grid.reveal(y,i);
+            assert(grid.cell(i).y>=y&&grid.cell(i).bottom()<=y+grid.area.h);
+            assert(grid.first(y)<=i&&grid.last(y,1200)>i);
         }
+        assert(grid.reveal(y,0)==0);
     }
     unsigned char jpg[]={255,216,255,224,0,3,0,255,192,0,8,8,1,14,1,224,3,255,217};
     assert(shelf::thumbnail(jpg,sizeof(jpg)));
     for(int len=0;len<int(sizeof(jpg));++len)assert(!shelf::thumbnail(jpg,len));
     jpg[15]=225;assert(!shelf::thumbnail(jpg,sizeof(jpg)));
-    puts("PASS browser pagination, selection and JPEG bounds");
+    puts("PASS continuous feed, selection and JPEG bounds");
 }
 static void screen(int w,int h,bool print){
     Plan p;p.arrange(w,h);
-    Box rect[Actions+8]={p.logo,p.brand,p.frame,p.track,p.time,p.state,p.title,p.detail};
-    for(int i=0;i<Actions;++i)rect[i+8]=p.keys[i];
-    for(int i=0;i<Actions+8;++i){
-        Box b=rect[i];
-        assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=w&&b.bottom()<=h);
-        for(int j=0;j<i;++j)assert(!overlaps(b,rect[j]));
-    }
+    p.watch();
     int ratios[][2]={{16,9},{9,16},{4,3},{1,1}};
     for(int i=0;i<4;++i){
         int a=ratios[i][0],b=ratios[i][1];
@@ -85,7 +98,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.2.0.2")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
+    assert(old.parse("0.3.0.1")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -137,7 +150,7 @@ int main(int argc,char **argv){
     for(int w=480;w<=1600;w+=10)for(int h=480;h<=1600;h+=10){
         screen(w,h,false);browserScreen(w,h);
     }
-    puts("PASS 89,383 browse layouts including search and detail");
+    puts("PASS 127,690 feed and watch panel layouts");
     int sizes[][2]={{1440,1440},{720,720},{720,1280},{768,1280},{1280,720},{1280,768}};
     for(int i=0;i<6;++i)screen(sizes[i][0],sizes[i][1],true);
     int a,b;
@@ -151,6 +164,9 @@ int main(int argc,char **argv){
     wire::Cue out[wire::Count];
     const char sample[]={10,7,16,8,24,1,58,1,65};
     assert(wire::comments(sample,sizeof(sample),0,out)&&out[0].len==1&&out[0].ms==8);
+    assert(out[0].color==0xffffff&&out[0].mode==1);
+    const char fixed[]={10,9,16,8,24,5,40,64,58,1,65};
+    assert(wire::comments(fixed,sizeof(fixed),0,out)&&out[0].mode==5&&out[0].color==64);
     assert(!wire::comments(sample,sizeof(sample)-1,0,out));
     assert(wire::comments(sample,sizeof(sample),360000,out)&&out[0].len==0);
     puts("PASS 12769 layouts, media fit, range, BV, CDN and protobuf checks");

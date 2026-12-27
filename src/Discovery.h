@@ -7,7 +7,7 @@
 namespace discover {
 enum Mode { Hot, Zones, Region, Ranking, Trends, Search, Videos, Users, View, Related,
             Profile, Uploads, Library, Season, Series, Parts, Staff, Featured, Description,
-            Play, Word, Nothing };
+            Responses, Thread, Recent, Play, Word, Nothing };
 struct Item {
     Mode target;
     QString title,sub,id,extra,picture,badge;
@@ -19,21 +19,22 @@ struct Item {
 struct Screen {
     Mode mode;
     QString title,id,extra,body;
-    int sort,batch,pick;
+    int sort,batch,pick,scroll;
     bool more,rowFocus;
     QList<Item> items,parts,staff,featured;
     Item hero;
     Screen(Mode m=Hot,const QString &caption=QString(),const QString &key=QString(),
            const QString &aux=QString()):mode(m),title(caption),id(key),extra(aux),
-           sort(0),batch(1),pick(0),more(false),rowFocus(m!=View){}
+           sort(0),batch(1),pick(0),scroll(0),more(false),rowFocus(m==Parts){}
     bool feature()const{return mode==View||mode==Profile;}
     bool simple()const{return feature()||mode==Zones||mode==Trends||mode==Search||
-                             mode==Parts||mode==Staff;}
+                             mode==Responses||mode==Thread||mode==Parts||mode==Staff;}
     bool guest()const{return mode==Videos||mode==Users||mode==Uploads;}
     QString route()const;
     QString sortText()const;
     void zones();
     bool parse(const QVariant &data);
+    void append(const Screen &next);
 };
 QString picture(const QString &value,bool avatar=false);
 }

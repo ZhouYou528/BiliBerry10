@@ -8,7 +8,7 @@
 class Engine : public QObject {
     Q_OBJECT
 public:
-    enum Command { Toggle, Seek, Volume };
+    enum Command { Toggle, Seek, Volume, Pause };
     explicit Engine():player(0),timer(0),generation(0),resumeAt(0){}
 public slots:
     void open(int id,QUrl source,QString window,QString group,int volume,int resume);

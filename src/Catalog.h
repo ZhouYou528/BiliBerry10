@@ -5,6 +5,10 @@
 #include <QMap>
 #include <QSize>
 #include <QElapsedTimer>
+struct Note {
+    QString text;
+    unsigned mode,color;
+};
 struct VideoPart {
     QString name,cid;
     QSize dimensions;
@@ -15,13 +19,14 @@ class Catalog : public QObject {
 public:
     explicit Catalog(QNetworkAccessManager *manager,QObject *parent);
     QString bv,title,owner;
+    QVariantMap viewData;
     QList<VideoPart> pages;
     int part;
-    void load(const QString &id,int index,const QVariantMap &view);
+    void load(const QString &id,int index);
     void cancel();
     void invalidateSource();
     void sync(int ms);
-    QMap<int,QString> cues;
+    QMap<int,Note> cues;
     QString dmInfo;
 signals:
     void details();

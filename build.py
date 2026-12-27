@@ -22,8 +22,8 @@ def execute(*args, cwd=root):
     run(list(map(str,args)),check=True,cwd=cwd)
 
 def build(which):
-    assert which in ('A','B','M2')
-    online=which=='M2'
+    assert which in ('A','B','M3')
+    online=which=='M3'
     media=which!='A'
     out=root/'build'/which
     assets=out/'assets'
@@ -31,7 +31,7 @@ def build(which):
     shutil.copyfile(root/'assets/icon.png',assets/'icon.png')
     if media:
         shutil.copyfile(root/'assets/beat.mp4',assets/'beat.mp4')
-    version='0.3.0' if online else '0.1.0'
+    version='0.4.0' if online else '0.1.0'
     build_id=2 if which=='B' else 1
     package='BiliBerry10-'+version+'.'+str(build_id)+'-'+which+'.bar'
     descriptor=(root/'bar-descriptor.xml').read_text().replace('@BUILD@',str(build_id)).replace('@VERSION@',version)
@@ -54,7 +54,7 @@ def build(which):
     for path in (resource/'include',target/'target-override/usr/include',inc/'cpp',inc/'cpp/c',inc,
                  inc/'qt4',inc/'qt4/QtCore',inc/'qt4/QtNetwork',inc/'qt4/QtDeclarative'):
         opts+=['-isystem',path]
-    units=['Player','Engine','Catalog','Stream','Updater','Browser'] if online else ['Probe']
+    units=['Player','Engine','Catalog','Stream','Updater','Browser','Caption'] if online else ['Probe']
     opts+=['-DAPP_VERSION="'+version+'.'+str(build_id)+'"']
     sources=[root/'src'/(unit+'.cpp') for unit in units] if online else [root/'src/main.cpp']
     if online:sources.extend([root/'src/ArmRuntime.cpp',root/'src/Discovery.cpp'])
@@ -95,5 +95,5 @@ def build(which):
         print(package,hashlib.sha256((out/package).read_bytes()).hexdigest())
 
 if __name__=='__main__':
-    for stage in sys.argv[1:] or ['A','B','M2']:
+    for stage in sys.argv[1:] or ['A','B','M3']:
         build(stage)

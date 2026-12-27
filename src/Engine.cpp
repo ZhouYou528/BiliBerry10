@@ -45,7 +45,9 @@ void Engine::refresh(){
 void Engine::command(int id,int action,int value){
     if(!player||generation!=id)return;
     MediaError::Type result=MediaError::None;
-    if(action==Toggle){
+    if(action==Pause){
+        if(player->mediaState()==MediaState::Started)result=player->pause();
+    }else if(action==Toggle){
         result=player->mediaState()==MediaState::Started?player->pause():player->play();
     }else if(action==Seek){
         resumeAt=0;

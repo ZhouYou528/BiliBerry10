@@ -26,14 +26,11 @@ void Catalog::cancel(){
 void Catalog::invalidateSource(){
     sourceAge.invalidate();cachedUrls.clear();cachedCid.clear();
 }
-void Catalog::load(const QString &id,int index,const QVariantMap &view){
+void Catalog::load(const QString &id,int index){
     cancel();
     if(!QSslSocket::supportsSsl()){emit failed(cn("系统 SSL 不可用"));return;}
     part=index;
-    if(bv==id&&!pages.isEmpty()&&view.isEmpty()){playUrl();return;}
-    if(!view.isEmpty()&&view.value("bvid").toString()==id){
-        pages.clear();bv=id;parseView(view);return;
-    }
+    if(bv==id&&!pages.isEmpty()){playUrl();return;}
     invalidateSource();
     pages.clear();title.clear();owner.clear();bv=id;
     request(View,"web-interface/view?bvid="+bv);
@@ -106,7 +103,7 @@ void Catalog::parseView(const QVariantMap &data){
         if(dim.value("rotate").toInt()==1)p.dimensions.transpose();
         parsed.append(p);
     }
-    pages=parsed;
+    pages=parsed;viewData=data;
     playUrl();
 }
 void Catalog::playUrl(){
@@ -165,8 +162,8 @@ void Catalog::parseDm(const QByteArray &bytes){
         if(!cue.len)continue;
         QString text=QString::fromUtf8(cue.text,cue.len).simplified();
         if(text.isEmpty())continue;
-        if(text.size()>22)text=text.left(21)+cn("…");
-        cues[cue.ms]=text;++count;
+        Note note;note.text=text.left(80);note.mode=cue.mode;note.color=cue.color;
+        cues[cue.ms]=note;++count;
     }
-    dmInfo=count?cn("弹幕 %1 条").arg(count):cn("本段无滚动弹幕");
+    dmInfo=count?cn("弹幕 %1 条").arg(count):cn("本段无弹幕");
 }

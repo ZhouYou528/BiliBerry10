@@ -2,6 +2,7 @@
 #include "Stream.h"
 #include "Inflate.h"
 #include <bb/data/JsonDataAccess>
+#include <QSet>
 #include <bb/cascades/AbsoluteLayout>
 #include <bb/cascades/AbsoluteLayoutProperties>
 #include <bb/cascades/TapHandler>
@@ -10,6 +11,11 @@
 #include <bb/cascades/TextFormat>
 #include <bb/cascades/TextInputProperties>
 #include <bb/cascades/SubmitKey>
+#include <bb/cascades/ScrollMode>
+#include <bb/cascades/ScrollViewProperties>
+#include <bb/cascades/OverScrollEffectMode>
+#include <bb/cascades/ScrollAnimation>
+#include <bb/system/SystemListDialog>
 #include <bb/system/SystemDialog>
 #include <bb/system/SystemUiButton>
 #include <sys/keycodes.h>
@@ -18,7 +24,7 @@ using namespace bb::system;
 using namespace discover;
 using layout::Box;
 static const unsigned base=0xff11121b,card=0xff232534,rose=0xffff95bc,muted=0xffc2c6dc,
-    white=0xfffbfaff,selected=0xff502940,ink=0xff341128;
+    white=0xfffbfaff,selected=0xff502940;
 static QString cn(const char *s){return QString::fromUtf8(s);}
 static void add(Container *parent,Control *c){
     c->setLayoutProperties(new AbsoluteLayoutProperties);
@@ -58,23 +64,25 @@ void Browser::text(Label *l,const Box &r,int px,bool wrap){
     int dy=wrap?0:qMax(0,(r.h-px*15/10)/2);
     put(l,Box(r.x,r.y+dy,r.w,r.h-dy));
 }
-Browser::Browser(QSettings *settings,float density,QObject *parent):
-    QObject(parent),root(new Container),prefs(settings),dpi(density),
-    style(qBound(0,settings->value("grid",3).toInt(),3)),w(0),h(0),
-    visitor(false),active(true),started(false),failed(false),clearing(false),request(0),photos(32){
+Browser::Browser(QSettings *settings,float density,QObject *parent,bool embedded):
+    QObject(parent),root(new Container),embedded(embedded),restoring(false),pulling(false),lastRow(-1),topRow(-1),anchor(0),startY(-1),prefs(settings),dpi(density),
+    style(qBound(0,settings->value("grid",1).toInt(),3)),w(0),h(0),
+    visitor(false),active(!embedded),started(embedded),failed(false),clearing(false),request(0),photos(32){
     root->setLayout(new AbsoluteLayout);
     root->setBackground(Color::fromARGB(base));
     root->setFocusPolicy(FocusPolicy::KeyAndTouch);
     KeyListener *listener=new KeyListener;
     connect(listener,SIGNAL(keyPressed(bb::cascades::KeyEvent*)),this,SLOT(key(bb::cascades::KeyEvent*)));
-    root->addKeyListener(listener);
+    if(!embedded)root->addKeyListener(listener);else delete listener;
     for(int i=0;i<Cell;++i){
         buttons[i]=box(root,i,i==Back?base:card);
         names[i]=label(buttons[i],i==Back?rose:white,true,i==Back?0:1);
     }
     underline=box(root,-1,rose);
     caption=label(root,muted,false);counter=label(root,rose,true,2);
-    empty=label(root,muted,false,1);
+    TapHandler *refresh=new TapHandler;
+    connect(refresh,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(refreshList()));
+    counter->addGestureHandler(refresh);
     input=new TextField;
     input->setMaximumLength(512);
     input->setHintText(cn("关键词、BV 号或视频链接"));
@@ -82,9 +90,20 @@ Browser::Browser(QSettings *settings,float density,QObject *parent):
     add(root,input);input->setVisible(false);
     connect(input,SIGNAL(textChanging(QString)),this,SLOT(suggest(QString)));
     connect(input->input(),SIGNAL(submitted(bb::cascades::AbstractTextControl*)),this,SLOT(submit()));
+    viewport=new ScrollView;
+    viewport->scrollViewProperties()->setScrollMode(ScrollMode::Vertical);
+    viewport->scrollViewProperties()->setPinchToZoomEnabled(false);
+    viewport->scrollViewProperties()->setOverScrollEffectMode(OverScrollEffectMode::Default);
+    sheet=new Container;sheet->setLayout(new AbsoluteLayout);
+    sheet->setBackground(Color::fromARGB(base));
+    viewport->setContent(sheet);add(root,viewport);
+    connect(viewport,SIGNAL(viewableAreaChanging(QRectF,float)),this,SLOT(scrolled(QRectF,float)));
+    connect(viewport,SIGNAL(viewableAreaChanged(QRectF,float)),this,SLOT(settled(QRectF,float)));
+    connect(viewport,SIGNAL(touchCapture(bb::cascades::TouchEvent*)),this,SLOT(touch(bb::cascades::TouchEvent*)));
+    endBox=box(sheet,Reload,base);endText=label(endBox,muted,false,1);
     for(int i=0;i<=shelf::MaxCells;++i){
-        Tile &t=tiles[i];
-        t.box=box(root,Cell+i,card);
+        Tile &t=tiles[i];t.index=-1;
+        t.box=box(sheet,Cell+i,card);
         t.art=new ImageView;t.art->setScalingMethod(ScalingMethod::AspectFill);add(t.box,t.art);
         t.mark=box(t.box,-1,0xd9090a15);
         t.badge=label(t.mark,white,true,1);
@@ -105,26 +124,27 @@ void Browser::begin(){
     started=true;focus();fetch(page);
 }
 void Browser::focus(){
-    if(!active)return;
+    if(!active||embedded)return;
     if(page.mode==Search)input->requestFocus();else root->requestFocus();
 }
 void Browser::resize(int width,int height){
     if(width==w&&height==h)return;
+    if(w&&page.scroll>0){
+        anchor=qMin(page.items.size()-1,qMax(0,(page.scroll-grid.offset)/grid.pitch)*grid.cols);
+        if(!anchor)page.scroll=0;
+    }
     w=width;h=height;
     if(active)render();
 }
 void Browser::suspend(){
-    active=false;release();clearPhotos();
+    active=false;restoring=false;release();clearPhotos();
 }
 void Browser::resume(){
     active=true;
+    if(page.mode==Recent){recent();return;}
     if(!started){begin();return;}
     render();focus();
     if(page.items.isEmpty()&&!page.route().isEmpty()&&!failed)fetch(page);
-}
-QVariantMap Browser::cachedView(const QString &id)const{
-    if(viewTime.isValid()&&viewTime.elapsed()<60000&&lastView.value("bvid").toString()==id)return lastView;
-    return QVariantMap();
 }
 void Browser::release(){
     timer.stop();
@@ -134,7 +154,7 @@ void Browser::release(){
     request->deleteLater();request=0;
 }
 void Browser::fetch(const Screen &next){
-    release();pending=next;message.clear();failed=false;
+    Screen copy=next;release();pending=copy;message.clear();failed=false;
     if(pending.route().isEmpty()){error(cn("请求参数无效"));return;}
     visitor=pending.guest()&&(!visitorTime.isValid()||visitorTime.elapsed()>1800000);
     send();
@@ -194,10 +214,11 @@ void Browser::receive(){
     if(json.hasError()||!result.contains("code")){error(cn("未返回列表，点刷新重试"));return;}
     if(result.value("code").toInt()!=0){error(cn("请求未成功  API ")+result.value("code").toString());return;}
     if(!pending.parse(result.value("data"))){error(cn("数据格式异常"));return;}
-    if(pending.mode==View){lastView=result.value("data").toMap();viewTime.start();}
-    if(pending.batch!=page.batch&&pending.items.isEmpty()){
-        if(pending.batch>page.batch)page.more=false;
-        message=cn("没有更多内容");repaintBar();return;
+    if(pending.mode==Thread&&pending.batch==1&&!pending.body.isEmpty())
+        pending.items.prepend(Item(Description,cn("原评论"),pending.body,"original"));
+    if(pending.batch>1&&pending.batch==page.batch+1){
+        page.append(pending);pending=Screen();
+        extend();window(true);checkTail();return;
     }
     page=pending;pending=Screen();
     render();
@@ -211,18 +232,28 @@ void Browser::clearPhotos(){
 }
 void Browser::pump(){
     while(active&&!queue.isEmpty()&&downloads.size()<3){
-        QString url=queue.takeFirst();
+        QString entry=queue.takeFirst();
+        int attempt=entry.left(1).toInt();
+        QString source=entry.mid(1);
+        bool needed=false;
+        for(int i=0;i<=shelf::MaxCells;++i)if(tiles[i].source==source)needed=true;
+        if(!needed||photos.contains(source)||downloads.values().contains(source))continue;
+        QString url=source;
+        if(attempt==1)url.replace("://i1.","://i2.");
+        if(attempt==2)url.replace("://i1.","://i0.");
         QNetworkRequest r=guest(QUrl(url),"");
+        r.setRawHeader("Referer","https://www.bilibili.com/");
         r.setPriority(QNetworkRequest::LowPriority);
         QNetworkReply *job=network.get(r);
+        job->setProperty("attempt",attempt);
         job->setReadBufferSize(196609);
-        downloads.insert(job,url);
+        downloads.insert(job,source);
         connect(job,SIGNAL(finished()),this,SLOT(photoDone()));
         connect(job,SIGNAL(readyRead()),this,SLOT(photoLimit()));
         QTimer *alarm=new QTimer(job);
         alarm->setSingleShot(true);
         connect(alarm,SIGNAL(timeout()),this,SLOT(photoTimeout()));
-        alarm->start(8500);
+        alarm->start(4200);
     }
 }
 void Browser::photoTimeout(){finishPhoto(static_cast<QNetworkReply*>(sender()->parent()),false);}
@@ -244,22 +275,26 @@ void Browser::finishPhoto(QNetworkReply *r,bool valid){
             for(int i=0;i<=shelf::MaxCells;++i)if(tiles[i].source==source)tiles[i].art->setImage(image);
         }
     }
+    int attempt=r->property("attempt").toInt();
+    if(!photos.contains(source)&&attempt<2)queue.append(QString::number(attempt+1)+source);
     pump();
 }
 void Browser::draw(Tile &t,const Item &item,Box r,bool banner){
     put(t.box,r);t.box->setVisible(true);
+    t.art->resetImage();t.source.clear();
     int u=grid.u,g=grid.gap;
     bool side=grid.list||banner||r.w>r.h*2;
     int artW=side?(item.picture.isEmpty()?0:qMin(r.w*(banner||!grid.list?45:34)/100,r.h*16/9)):r.w;
     int artH=side?r.h:qMin(r.h*64/100,r.w*9/16);
-    if(item.target==Profile&&side)artW=qMin(artW,artH);
+    if((item.target==Profile||page.mode==Responses||page.mode==Thread)&&side)artW=qMin(artW,artH);
+    if(banner&&embedded)artW=0;
     if(artW){
         t.art->setVisible(true);
         put(t.art,Box(0,0,artW,artH));
         if(!item.picture.isEmpty()){
             t.source=item.picture;
             if(Image *image=photos.object(t.source))t.art->setImage(*image);
-            else if(!queue.contains(t.source))queue.append(t.source);
+            else if(!queue.contains("0"+t.source))queue.append("0"+t.source);
         }
     }else t.art->setVisible(false);
     int px=qMin(u*7/10,qMax(9,artH/4));
@@ -279,21 +314,29 @@ void Browser::draw(Tile &t,const Item &item,Box r,bool banner){
     t.name->setText(item.title);t.sub->setText(item.sub);
     text(t.name,Box(x,y,tw,nh),font,wrap);
     text(t.sub,Box(x,y+nh,tw,line),sub);
+    if(page.mode==Responses||page.mode==Thread){
+        int px=qMin(u*8/10,r.h/5);
+        text(t.name,Box(x,g/3,tw,px*15/10),px);
+        text(t.sub,Box(x,g/3+px*15/10,tw,r.h-g/3-px*15/10),px,true);
+    }
 }
 void Browser::render(){
     if(!w||!h||!active)return;
     clearPhotos();
+    restoring=true;pulling=false;topRow=-1;
     bool searching=page.mode==Search;
-    grid.arrange(w,h,style,page.simple(),page.feature(),searching);
+    grid.arrange(w,h,style,page.simple(),page.feature(),searching,embedded);
     int u=grid.u;
     QStringList tabs;
     int current=-1;
-    if(searching)tabs<<cn("搜视频")<<cn("搜 UP 主")<<cn("BV 直达")<<cn("清历史");
+    if(embedded){
+        bool child=!history.isEmpty();
+        tabs<<(child?cn("‹ 返回"):cn("简介"))<<cn("评论")<<cn("相关")<<cn("选集");
+        current=page.mode==View?0:page.mode==Responses?1:page.mode==Related?2:page.mode==Parts?3:-1;
+    }else if(searching)tabs<<cn("搜视频")<<cn("搜 UP 主")<<cn("BV 直达")<<cn("清历史");
     else if(page.mode==Videos||page.mode==Users){
         tabs<<cn("视频")<<cn("UP 主")<<(page.mode==Videos?page.sortText():cn("热搜"))<<cn("改搜索");
         current=page.mode==Videos?0:1;
-    }else if(page.mode==View){
-        tabs<<cn("播放")<<cn("选集")<<cn("UP 主")<<cn("相关");
     }else if(page.mode==Uploads||page.mode==Library){
         tabs<<cn("投稿")<<cn("合集")<<(page.mode==Uploads?page.sortText():cn("空间"))<<cn("首页");
         current=page.mode==Uploads?0:1;
@@ -301,23 +344,18 @@ void Browser::render(){
         tabs<<cn("热门")<<cn("分区")<<cn("榜单")<<cn("热搜");
         current=page.mode==Hot?0:page.mode==Zones||page.mode==Region?1:page.mode==Ranking?2:page.mode==Trends?3:-1;
     }
-    const char *styles[]={"列表","2 × 2","3 × 2","3 × 3"};
     QStringList labels;
-    labels<<(history.isEmpty()?QString("BiliBerry 10"):cn("‹   返回"))<<cn("搜索")
-          <<(prefs->contains("lastBV")?cn("续播"):cn("试播"))<<cn("更新")
-          <<tabs<<cn("‹ 上页")<<cn("下页 ›")<<(page.simple()?cn("首页"):cn(styles[style]))<<cn("刷新");
+    labels<<(history.isEmpty()?QString("BiliBerry 10"):cn("‹   返回"))<<cn("搜索")<<cn("历史")<<cn("更多")<<tabs;
     for(int i=0;i<Cell;++i){
-        Box r=i<Tab0?grid.head[i]:i<Prev?grid.tabs[i-Tab0]:grid.foot[i-Prev];
+        buttons[i]->setVisible(i>=Tab0||!embedded);
+        Box r=i<Tab0?grid.head[i]:grid.tabs[i-Tab0];
         put(buttons[i],r);
-        bool on=i==Tab0&&page.mode==View;
         bool accent=i==Back||(i==Tab0+current&&current>=0);
-        buttons[i]->setBackground(Color::fromARGB(on?rose:i==Back?base:card));
-        names[i]->textStyle()->setColor(Color::fromARGB(on?ink:accent?rose:white));
+        buttons[i]->setBackground(Color::fromARGB(i< Tab0&&i!=Back?card:base));
+        names[i]->textStyle()->setColor(Color::fromARGB(accent?rose:white));
         names[i]->setText(labels[i]);
         text(names[i],Box(0,0,r.w,r.h),i==Back?u*11/10:u*9/10);
     }
-    buttons[Tab1]->setOpacity(page.mode==View&&page.parts.isEmpty()?.5f:1.f);
-    buttons[Tab2]->setOpacity(page.mode==View&&page.hero.extra.isEmpty()?.5f:1.f);
     underline->setVisible(current>=0);
     if(current>=0){
         Box tab=grid.tabs[current];
@@ -325,23 +363,99 @@ void Browser::render(){
     }
     input->setVisible(searching);
     if(searching)put(input,grid.status);
-    caption->setVisible(!searching);counter->setVisible(!searching);
+    caption->setVisible(!searching&&!embedded);counter->setVisible(!searching&&!embedded);
     Box b=grid.status;
     int sw=b.w*73/100;
     text(caption,Box(b.x,b.y,sw,b.h),u*8/10);
     text(counter,Box(b.x+sw,b.y,b.w-sw,b.h),u*8/10);
-    text(empty,grid.area,u);
+    put(viewport,grid.area);
     for(int i=0;i<=shelf::MaxCells;++i){
-        tiles[i].box->setVisible(false);tiles[i].art->resetImage();tiles[i].source.clear();
+        tiles[i].box->setVisible(false);tiles[i].art->resetImage();
+        tiles[i].source.clear();tiles[i].index=-1;
     }
     if(page.feature()&&!page.hero.title.isEmpty())draw(tiles[shelf::MaxCells],page.hero,grid.hero,true);
-    int start=shelf::first(page.pick,grid.size);
-    for(int i=0;i<grid.size&&i+start<page.items.size();++i)draw(tiles[i],page.items[start+i],grid.cell[i],false);
+    if(anchor>0&&anchor<page.items.size())page.scroll=grid.cell(anchor).y;
+    anchor=0;extend();window(true);
+    QTimer::singleShot(0,this,SLOT(restore()));
+}
+void Browser::extend(){
+    int height=grid.extent(page.items.size());
+    sheet->setPreferredSize(grid.area.w,height);sheet->setMinHeight(height);
+    page.scroll=qBound(0,page.scroll,height-grid.area.h);
+    int y=page.items.isEmpty()?grid.area.h/4:grid.end(page.items.size());
+    put(endBox,Box(0,y,grid.area.w,grid.u*3));
+    text(endText,Box(0,0,grid.area.w,grid.u*3),grid.u*8/10);
+}
+void Browser::restore(){
+    if(!active||!restoring)return;
+    viewport->scrollToPoint(0,page.scroll,ScrollAnimation::None);
+    restoring=false;
+    checkTail();
+}
+void Browser::window(bool force){
+    int first=grid.first(page.scroll),last=grid.last(page.scroll,page.items.size());
+    if(!force&&topRow==first&&lastRow==last)return;
+    lastRow=last;
+    topRow=first;
+    for(int i=0;i<shelf::MaxCells;++i){
+        Tile &t=tiles[i];
+        if(t.index<first||t.index>=last){
+            if(t.index>=0){t.index=-1;t.source.clear();t.art->resetImage();t.box->setVisible(false);}
+        }
+    }
+    for(int i=first;i<last;++i){
+        Tile &t=tiles[i%shelf::MaxCells];
+        if(t.index!=i){t.index=i;draw(t,page.items[i],grid.cell(i),false);}
+    }
+    // When flinging, release stale work before starting a request for a
+    // newly visible tile. Keep the fallback order for images still on screen.
+    QSet<QString> wanted;
+    for(int i=0;i<=shelf::MaxCells;++i)if(!tiles[i].source.isEmpty())wanted.insert(tiles[i].source);
+    for(int i=queue.size()-1;i>=0;--i)if(!wanted.contains(queue[i].mid(1)))queue.removeAt(i);
+    QList<QNetworkReply*> jobs=downloads.keys();
+    for(int i=0;i<jobs.size();++i){
+        QNetworkReply *r=jobs[i];
+        if(wanted.contains(downloads.value(r)))continue;
+        downloads.remove(r);r->disconnect(this);r->abort();r->deleteLater();
+    }
     highlight();pump();
 }
+void Browser::scrolled(QRectF rect,float){
+    if(!active||restoring||!w)return;
+    page.scroll=qBound(0,qRound(rect.y()),grid.extent(page.items.size())-grid.area.h);
+    if(rect.y() < -grid.u*2&&!request&&page.batch>=1&&!page.route().isEmpty()){
+        pulling=true;caption->setText(cn("松开刷新"));
+    }
+    window(false);checkTail();
+}
+void Browser::settled(QRectF rect,float scale){
+    scrolled(rect,scale);
+    if(active&&!restoring&&pulling&&!request&&page.scroll==0){
+        pulling=false;choose(Reload);
+    }
+}
+void Browser::touch(TouchEvent *e){
+    if(!active||!w)return;
+    if(e->isDown()){if(page.rowFocus){page.rowFocus=false;highlight();}startY=page.scroll==0?qRound(e->localY()):-1;pulling=false;}
+    else if(e->isMove()&&startY>=0&&!request&&!page.route().isEmpty()){
+        pulling=e->localY()-startY>grid.u*3;
+        if(pulling)caption->setText(cn("松开刷新"));
+    }else if(e->isUp()||e->isCancel()){
+        startY=-1;
+        bool fire=e->isUp()&&pulling&&!request&&page.scroll==0;pulling=false;
+        if(fire)choose(Reload);else repaintBar();
+    }
+}
+void Browser::checkTail(){
+    if(!active||restoring||failed||request||!page.more||!grid.nearEnd(page.scroll,page.items.size()))return;
+    Screen next(page.mode,page.title,page.id,page.extra);
+    next.sort=page.sort;next.batch=page.batch+1;
+    fetch(next);
+}
 void Browser::highlight(){
-    for(int i=0;i<grid.size;++i){
-        bool picked=page.rowFocus&&i==page.pick%grid.size;
+    for(int i=0;i<shelf::MaxCells;++i){
+        if(tiles[i].index<0)continue;
+        bool picked=page.rowFocus&&tiles[i].index==page.pick;
         tiles[i].box->setBackground(Color::fromARGB(picked?selected:card));
         tiles[i].sub->textStyle()->setColor(Color::fromARGB(picked?0xffffdce9:muted));
     }
@@ -350,18 +464,29 @@ void Browser::highlight(){
 void Browser::status(QString value){updateText=value;if(active)repaintBar();}
 void Browser::repaintBar(){
     if(!w||!active)return;
-    int n=page.items.size(),start=shelf::first(page.pick,grid.size);
-    QString state=request?cn("正在加载…"):message;
+    bool moreRequest=request&&pending.batch>page.batch;
+    QString state=request&&!moreRequest?cn("正在加载…"):message;
     if(!updateText.isEmpty())state=updateText;
     caption->setText(state.isEmpty()?page.title:state);
-    int batchSize=page.mode==Videos||page.mode==Users?20:shelf::Batch;
-    int number=(page.batch-1)*batchSize+page.pick+1;
-    counter->setText(n?QString("%1  /  %2%3").arg(number).arg((page.batch-1)*batchSize+n).arg(page.more?"+":""):QString());
-    buttons[Prev]->setOpacity(page.batch>1||start>0?1.f:.5f);
-    buttons[Next]->setOpacity(start+grid.size<n||page.more?1.f:.5f);
-    empty->setVisible(!n);
-    if(!n)empty->setText(!state.isEmpty()?state:page.mode==Search?cn("输入关键词后按回车搜索"):cn("暂无内容"));
+    counter->setText(failed?cn("点此重试"):page.mode==Hot?cn("下拉刷新"):QString());
+    QString tail=failed?message+cn("  ·  点此重试"):request?cn("加载中…"):page.more?cn("继续加载"):
+        page.items.isEmpty()?(page.mode==Search?cn("输入关键词后按回车搜索"):cn("暂无内容")):cn("已全部显示");
+    endBox->setEnabled(failed);endText->setText(tail);
 }
+void Browser::move(int dir){
+    if(page.items.isEmpty())return;
+    int n=page.pick;
+    if(grid.cell(n).bottom()<page.scroll||grid.cell(n).y>=page.scroll+grid.area.h)
+        n=qBound(0,(page.scroll-grid.offset+grid.pitch/2)/grid.pitch*grid.cols,page.items.size()-1);
+    else n=qBound(0,n+dir,page.items.size()-1);
+    page.pick=n;page.rowFocus=true;
+    int dest=grid.reveal(page.scroll,n);
+    if(dest!=page.scroll)viewport->scrollToPoint(0,dest,ScrollAnimation::Smooth);
+    highlight();checkTail();
+}
+void Browser::control(int code){if(!active)return;
+    if(!code){if(!page.items.isEmpty())open(page.items[page.pick]);}
+    else move(code);}
 void Browser::show(const Screen &next,bool remember){
     release();message.clear();failed=false;
     if(remember){
@@ -381,39 +506,22 @@ void Browser::goBack(){
     Screen prior=history.takeLast();
     show(prior,false);
 }
-void Browser::flip(int direction){
-    if(request&&page.items.isEmpty())return;
-    if(request){release();message.clear();}
-    failed=false;
-    shelf::Flip how=shelf::turn(page.pick,page.items.size(),grid.size,page.batch,page.more,direction);
-    if(how==shelf::Repaint){message.clear();page.rowFocus=true;render();}
-    else if(how==shelf::FetchNext||how==shelf::FetchPrevious){
-        Screen next=page;
-        next.batch+=direction;next.pick=direction<0?100000:0;
-        fetch(next);
-    }else repaintBar();
-}
-void Browser::move(int dir){
-    if(page.items.isEmpty()||request)return;
-    if(page.mode==View&&(!page.rowFocus||(page.pick==0&&dir<0))){
-        page.rowFocus=dir>0;page.pick=0;highlight();return;
-    }
-    int n=page.pick+dir;
-    if(n<0||n>=page.items.size()){flip(dir>0?1:-1);return;}
-    int old=page.pick;page.pick=n;
-    if(old/grid.size==page.pick/grid.size)highlight();else render();
-}
 void Browser::open(const Item &item){
     Item choice=item;
     switch(choice.target){
     case Play:emit play(choice.id,choice.index);return;
     case Word:input->setText(choice.id);search(false);return;
     case Nothing:return;
-    case View:show(Screen(View,cn("视频详情"),choice.id));return;
+    case View:emit play(choice.id,-1);return;
     case Profile:show(Screen(Profile,cn("UP 主空间"),choice.id));return;
+    case Thread:{
+        Screen replies(Thread,cn("楼中楼"),choice.id,choice.extra);
+        replies.body=choice.sub;
+        show(replies);return;
+    }
     case Description:{
         SystemDialog *dialog=new SystemDialog(this);
-        dialog->setTitle(choice.title);dialog->setBody(page.body);
+        dialog->setTitle(choice.title);dialog->setBody(choice.sub);
         dialog->confirmButton()->setLabel(cn("关闭"));dialog->cancelButton()->setLabel(QString());
         connect(dialog,SIGNAL(finished(bb::system::SystemUiResult::Type)),dialog,SLOT(deleteLater()));
         dialog->show();return;
@@ -433,7 +541,7 @@ void Browser::suggest(QString value){
     QStringList options=words;
     options<<cn("黑莓手机")<<cn("摄影")<<cn("数码")<<cn("科技")<<cn("游戏")<<"BlackBerry";
     options.removeDuplicates();
-    page.items.clear();page.pick=0;message.clear();
+    page.items.clear();page.pick=0;page.scroll=0;message.clear();
     for(int i=0;i<options.size();++i){
         if(!options[i].contains(pattern,Qt::CaseInsensitive))continue;
         page.items.append(Item(Word,options[i],i<words.size()?cn("最近搜索"):cn("本地建议"),options[i]));
@@ -448,7 +556,7 @@ void Browser::search(bool users){
         QString id="BV"+bv.cap(1);
         QRegExp part("[?&]p=([0-9]{1,4})(?:$|[&#])");
         if(part.indexIn(term)>=0)emit play(id,qMax(0,part.cap(1).toInt()-1));
-        else show(Screen(View,cn("视频详情"),id));
+        else emit play(id,-1);
         return;
     }
     if(term.isEmpty()||term.size()>48){
@@ -467,19 +575,23 @@ void Browser::confirmClear(){
     SystemDialog *p=static_cast<SystemDialog*>(sender());
     clearing=false;p->deleteLater();
     if(p->result()==SystemUiResult::ConfirmButtonSelection){
+        if(p->property("history").toBool()){
+            const char *keys[]={"recent","lastBV","lastTitle","cid","part","ms"};
+            for(int i=0;i<6;++i)prefs->remove(keys[i]);
+            prefs->sync();
+            for(int i=history.size()-1;i>=0;--i)if(history[i].mode==Recent)history.removeAt(i);
+            if(page.mode==Recent)recent();
+            focus();return;
+        }
         words.clear();prefs->remove("queries");prefs->sync();suggest(input->text());
     }
     focus();
 }
-void Browser::playDetail(){
-    int part=0;
-    if(prefs->value("lastBV").toString()==page.id){
-        int saved=prefs->value("part").toInt();
-        if(saved>=0&&saved<page.parts.size())part=saved;
-    }
-    emit play(page.id,part);
-}
 void Browser::tab(int i){
+    if(embedded){
+        if(i==0&&popPanel())return;
+        panel(i);return;
+    }
     if(page.mode==Search){
         if(i<2){search(i==1);return;}
         if(i==2){
@@ -494,12 +606,6 @@ void Browser::tab(int i){
         p->confirmButton()->setLabel(cn("清空"));p->cancelButton()->setLabel(cn("取消"));
         connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(confirmClear()));
         p->show();return;
-    }
-    if(page.mode==View){
-        if(i==0){playDetail();return;}
-        if(i==1){if(!page.parts.isEmpty())open(Item(Parts,cn("选择分 P")));return;}
-        if(i==2){if(!page.hero.extra.isEmpty())show(Screen(Profile,cn("UP 主空间"),page.hero.extra));return;}
-        show(Screen(Related,cn("相关推荐"),page.id));return;
     }
     if(page.mode==Videos||page.mode==Users){
         if(i<2)show(Screen(i==0?Videos:Users,page.id,page.id),false);
@@ -526,31 +632,35 @@ void Browser::choose(int action){
     if(!active||!w||clearing)return;
     if(action==Back){goBack();return;}
     if(action==Find){if(page.mode==Search)focus();else show(Screen(Search,cn("搜索")));return;}
-    if(action==Resume){emit play("",0);return;}
-    if(action==Upgrade){emit update();return;}
+    if(action==Resume){recent();return;}
+    if(action==Upgrade){more();return;}
     if(action>=Tab0&&action<=Tab3){tab(action-Tab0);return;}
-    if(action==Prev||action==Next){flip(action==Next?1:-1);return;}
-    if(action==Home||(action==Style&&page.simple())){
+    if(action==Home){
         history.clear();show(Screen(Hot,cn("热门视频")),false);return;
     }
-    if(action==Style){
-        style=(style+1)%4;prefs->setValue("grid",style);prefs->sync();render();return;
+    if(action==Style&&!page.simple()){
+        anchor=page.scroll>0?qMax(1,(page.scroll-grid.offset)/grid.pitch*grid.cols):0;style=(style+1)%4;prefs->setValue("grid",style);prefs->sync();render();return;
     }
     if(action==Reload){
         if(failed)fetch(pending);
-        else if(!page.route().isEmpty())fetch(page);
+        else if(embedded&&page.mode==View)panel(0);
+        else if(page.mode==Recent)recent();
+        else if(!page.route().isEmpty()){
+            Screen fresh(page.mode,page.title,page.id,page.extra);fresh.sort=page.sort;fresh.body=page.body;
+            fetch(fresh);
+        }
         else if(page.mode==Search)suggest(input->text());
         else render();
         return;
     }
     if(action==Banner){
-        if(page.mode==View)playDetail();
+        if(page.mode==View&&!page.body.isEmpty())open(Item(Description,cn("视频简介"),page.body));
         else if(page.mode==Profile&&!page.items.isEmpty())open(page.items.first());
         return;
     }
-    if(action>=Cell&&action<Cell+grid.size){
-        int index=shelf::first(page.pick,grid.size)+action-Cell;
-        if(index>=page.items.size())return;
+    if(action>=Cell&&action<Banner){
+        int index=tiles[action-Cell].index;
+        if(index<0||index>=page.items.size())return;
         page.rowFocus=true;page.pick=index;highlight();open(page.items[index]);
     }
 }
@@ -565,18 +675,128 @@ void Browser::key(KeyEvent *e){
     else if(k=="s")choose(Find);
     else if(k=="g")emit play("",-1);
     else if(k=="t")emit play("",-2);
-    else if(k=="u")choose(Upgrade);
+    else if(k=="u")emit update();
+    else if(k=="m")more();
+    else if(k=="y")recent();
     else if(k=="h")choose(Home);
-    else if(k=="j"||code==KEYCODE_DOWN)move(1);
-    else if(k=="k"||code==KEYCODE_UP)move(-1);
-    else if(k=="b"||code==KEYCODE_LEFT)flip(-1);
-    else if(k=="n"||code==KEYCODE_RIGHT)flip(1);
+    else if(k=="j"||code==KEYCODE_DOWN)move(grid.cols);
+    else if(k=="k"||code==KEYCODE_UP)move(-grid.cols);
+    else if(k=="b"||code==KEYCODE_LEFT)move(-1);
+    else if(k=="n"||code==KEYCODE_RIGHT)move(1);
     else if(k=="r")choose(Reload);
     else if(k=="l"&&!page.simple())choose(Style);
-    else if(k=="p"&&page.mode==View)tab(1);
-    else if(k==" "||code==32){if(page.mode==View)tab(0);else choose(Resume);}
+    else if(k==" "||code==32){emit play("",0);}
     else if(code==KEYCODE_RETURN||code==KEYCODE_KP_ENTER||k=="\r"||k=="\n"){
-        if(!page.rowFocus)playDetail();
-        else if(!page.items.isEmpty())open(page.items[page.pick]);
+        if(!page.items.isEmpty()){
+            if(grid.cell(page.pick).bottom()<=page.scroll||grid.cell(page.pick).y>=page.scroll+grid.area.h)
+                page.pick=qBound(0,(page.scroll-grid.offset+grid.pitch/2)/grid.pitch*grid.cols,page.items.size()-1);
+            page.rowFocus=true;highlight();open(page.items[page.pick]);
+        }
     }
 }
+
+void Browser::more(){
+    if(!active||clearing)return;
+    clearing=true;
+    SystemListDialog *p=new SystemListDialog(this);
+    p->setTitle(cn("更多    ·    " APP_VERSION));
+    p->appendItem(cn("继续上次播放"));
+    p->appendItem(cn("切换列表 / 双列 / 三列 / 紧凑"),!page.simple());
+    p->appendItem(cn("刷新"));
+    p->appendItem(cn("输入 BV 号或视频链接"));
+    p->appendItem(cn("本地音画测试"));
+    p->appendItem(cn("检查更新"));
+    p->appendItem(cn("清理封面缓存"));
+    p->appendItem(cn("清空本机观看历史"));
+    p->confirmButton()->setLabel(cn("打开"));
+    p->cancelButton()->setLabel(cn("取消"));
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(menuDone()));
+    p->show();
+}
+void Browser::menuDone(){
+    SystemListDialog *p=static_cast<SystemListDialog*>(sender());
+    clearing=false;p->deleteLater();focus();
+    if(!active||p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    switch(p->selectedIndices().value(0,-1)){
+    case 0:emit play("",0);break;
+    case 1:choose(Style);break;
+    case 2:choose(Reload);break;
+    case 3:emit play("",-1);break;
+    case 4:emit play("",-2);break;
+    case 5:emit update();break;
+    case 6:photos.clear();message=cn("已清理封面缓存");repaintBar();break;
+    case 7:{
+        clearing=true;
+        SystemDialog *confirm=new SystemDialog(this);
+        confirm->setProperty("history",true);
+        confirm->setTitle(cn("清空本机观看历史？"));
+        confirm->setBody(cn("同时清除这些视频的续播进度。"));
+        confirm->confirmButton()->setLabel(cn("清空"));confirm->cancelButton()->setLabel(cn("取消"));
+        connect(confirm,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(confirmClear()));
+        confirm->show();break;
+    }
+    }
+}
+void Browser::record(const QVariantMap &data,int index,int ms){
+    QString id=data.value("bvid").toString();
+    if(id.isEmpty())return;
+    QVariantList rows=prefs->value("recent").toList();
+    for(int i=rows.size()-1;i>=0;--i)if(rows[i].toMap().value("id").toString()==id)rows.removeAt(i);
+    QVariantMap row;
+    row["id"]=id;row["name"]=data.value("title").toString().left(128);
+    row["owner"]=data.value("owner").toMap().value("name").toString().left(64);
+    row["image"]=picture(data.value("pic").toString());
+    row["part"]=index;row["ms"]=ms;
+    row["cid"]=data.value("pages").toList().value(index).toMap().value("cid",data.value("cid")).toLongLong();
+    rows.prepend(row);prefs->setValue("recent",rows.mid(0,50));
+}
+void Browser::recent(){
+    Screen list(Recent,cn("本机观看历史"));
+    QVariantList rows=prefs->value("recent").toList();
+    for(int i=0;i<rows.size();++i){
+        QVariantMap m=rows[i].toMap();int sec=m.value("ms").toInt()/1000;
+        Item v(View,m.value("name").toString(),m.value("owner").toString(),m.value("id").toString());
+        v.picture=picture(m.value("image").toString());
+        v.badge=QString("P%1  ").arg(m.value("part").toInt()+1)+
+            (sec?QString("%1:%2").arg(sec/60).arg(sec%60,2,10,QChar('0')):cn("从头播放"));
+        list.items.append(v);
+    }
+    if(page.mode==Recent)list.scroll=page.scroll;
+    show(list,page.mode!=Recent);
+}
+void Browser::bindVideo(const QVariantMap &data,int part){
+    videoPage=Screen(View,cn("视频详情"),data.value("bvid").toString());
+    if(!videoPage.parse(data))return;
+    aid=QString::number(data.value("aid").toLongLong());
+    startPart=part;
+    active=true;panel(0);
+}
+void Browser::panel(int i){
+    if(!active||!embedded||videoPage.id.isEmpty())return;
+    history.clear();
+    if(i==1)show(Screen(Responses,cn("评论"),aid),false);
+    else if(i==2)show(Screen(Related,cn("相关推荐"),videoPage.id),false);
+    else if(i==3){
+        Screen parts(Parts,cn("选集"));
+        parts.items=videoPage.parts;
+        parts.pick=qBound(0,startPart,qMax(0,parts.items.size()-1));
+        if(w)parts.scroll=grid.reveal(0,parts.pick);
+        show(parts,false);
+    }else if(i==4){
+        Screen list(Featured,cn("视频合集"));list.items=videoPage.featured;
+        history.append(videoPage);show(list,false);
+    }else{
+        Screen intro=videoPage;intro.pick=0;
+        show(intro,false);
+    }
+}
+bool Browser::popPanel(){
+    if(!active||history.isEmpty())return false;
+    goBack();return true;
+}
+QString Browser::nextInSet(const QString &id)const{
+    for(int i=0;i+1<videoPage.featured.size();++i)
+        if(videoPage.featured[i].id==id)return videoPage.featured[i+1].id;
+    return QString();
+}
+void Browser::refreshList(){choose(Reload);}

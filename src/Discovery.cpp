@@ -1,6 +1,7 @@
 #include "Discovery.h"
 #include "Wire.h"
 #include <QRegExp>
+#include <QSet>
 namespace discover {
 static QString cn(const char *s){return QString::fromUtf8(s);}
 static QString plain(QString s,int len=128){
@@ -31,7 +32,7 @@ QString picture(const QString &value,bool avatar){
     if(value.size()>512)return "";
     QRegExp path("(?:(?:https?:)?//(?:i[0-2]\\.hdslb\\.com|archive\\.biliimg\\.com))(/bfs/[a-zA-Z0-9_/-]+\\.(?:jpg|jpeg|png))(?:@[^/?#]*)?");
     if(!path.exactMatch(value)||path.cap(1).contains("//"))return "";
-    return "https://i0.hdslb.com"+path.cap(1)+(avatar?"@160w_160h_1c.jpg":"@480w_270h_1c.jpg");
+    return "https://i1.hdslb.com"+path.cap(1)+(avatar?"@160w_160h_1c.jpg":"@480w_270h_1c.jpg");
 }
 static const char *zoneNames[]={"科技","游戏","美食","知识","音乐","动画","影视","生活","运动","汽车","动物圈","舞蹈"};
 static const int zoneIds[]={188,4,211,36,3,1,181,160,234,223,217,129};
@@ -62,6 +63,11 @@ QString Screen::route()const{
         return "web-interface/search/type?search_type="+QString(mode==Users?"bili_user":"video")+
             "&page="+pn+"&page_size=20&keyword="+QString::fromLatin1(id.toUtf8().toPercentEncoding())+
             (mode==Videos&&sort?"&order="+QString(video[sort]):QString());
+    case Responses:case Thread:
+        if(digits(id)&&(mode!=Thread||digits(extra)))
+            return QString(mode==Thread?"v2/reply/reply?type=1":"v2/reply?type=1&sort=2")+
+                   "&pn="+pn+"&ps=10&oid="+id+(mode==Thread?"&root="+extra:QString());
+        break;
     case View:if(validBV(id))return "web-interface/view?bvid="+id;break;
     case Related:if(validBV(id))return "web-interface/archive/related?bvid="+id;break;
     case Profile:if(digits(id))return "web-interface/card?mid="+id+"&photo=0";break;
@@ -149,6 +155,11 @@ bool Screen::parse(const QVariant &value){
                 if(entry.target==View)featured.append(entry);
             }
         }
+        if(!hero.extra.isEmpty()){
+            Item up(Profile,plain(owner.value("name").toString()),cn("查看 UP 主空间  ›"),hero.extra);
+            up.picture=picture(owner.value("face").toString(),true);
+            rows.append(up);
+        }
         if(!body.isEmpty())rows.append(Item(Description,cn("视频简介"),body));
         if(!staff.isEmpty())rows.append(Item(Staff,cn("联合投稿"),cn("%1 位创作者").arg(staff.size())));
         if(!featured.isEmpty())rows.append(Item(Featured,cn("视频合集"),cn("%1 个视频").arg(featured.size())));
@@ -164,6 +175,29 @@ bool Screen::parse(const QVariant &value){
         rows.append(Item(Uploads,cn("视频投稿"),hero.title,id));
         rows.append(Item(Library,cn("合集与列表"),"UID "+id,id));
         if(!body.isEmpty())rows.append(Item(Description,cn("个人签名"),body));
+    }else if(mode==Responses||mode==Thread){
+        QVariantMap page=data.value("page").toMap();
+        list=data.value("replies").toList();
+        more=batch*10<page.value("count").toInt()&&list.size()>0;
+        QVariantMap pin=data.value("upper").toMap().value("top").toMap();
+        if(batch==1&&mode==Responses&&!pin.isEmpty())list.prepend(pin);
+        QStringList seen;
+        for(int i=0;i<list.size()&&i<30;++i){
+            QVariantMap row=list[i].toMap(),user=row.value("member").toMap();
+            QString key=row.value("rpid_str",row.value("rpid")).toString();
+            if(!digits(key))key=number(row.value("rpid"));
+            if(!digits(key)||seen.contains(key))continue;
+            seen.append(key);
+            QString body=plain(row.value("content").toMap().value("message").toString(),2000);
+            QString who=plain(user.value("uname").toString());
+            if(i==0&&batch==1&&!pin.isEmpty()&&mode==Responses)who=cn("置顶 · ")+who;
+            int n=row.value("rcount").toInt();
+            QString ip=plain(row.value("reply_control").toMap().value("location").toString());
+            Item comment(mode==Responses&&n>0?Thread:Description,who+cn("   ·   %1 赞").arg(count(row.value("like")))+
+                (n?cn("   %1 回复").arg(n):QString())+(ip.isEmpty()?QString():"   "+ip),body,id,key);
+            comment.picture=picture(user.value("avatar").toString(),true);
+            rows.append(comment);
+        }
     }else if(mode==Library){
         QVariantMap sets=data.value("items_lists").toMap();
         if(sets.isEmpty())return false;
@@ -205,5 +239,19 @@ bool Screen::parse(const QVariant &value){
     more=more&&!items.isEmpty()&&batch<1000;
     pick=qBound(0,pick,qMax(0,items.size()-1));
     return true;
+}
+
+void Screen::append(const Screen &next){
+    if(mode!=next.mode||id!=next.id||extra!=next.extra||sort!=next.sort||next.batch!=batch+1)return;
+    QSet<QString> seen;
+    for(int i=0;i<items.size();++i)seen.insert(items[i].id+"/"+items[i].extra);
+    int before=items.size();
+    for(int i=0;i<next.items.size();++i){
+        const Item &item=next.items[i];
+        QString key=item.id+"/"+item.extra;
+        if(seen.contains(key))continue;
+        items.append(item);seen.insert(key);
+    }
+    batch=next.batch;more=next.more&&before<items.size();
 }
 }

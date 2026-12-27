@@ -1,6 +1,7 @@
 #ifndef BILIBERRY_PLAYER_H
 #define BILIBERRY_PLAYER_H
 #include "Catalog.h"
+#include "Caption.h"
 #include "Engine.h"
 #include "Layout.h"
 #include "Updater.h"
@@ -48,18 +49,29 @@ private slots:
     void playFromBrowser(QString id,int part);
     void browse();
     void checkUpdate();
+    void menuDone();
+    void inactive();
+    void foreground();
+    void styleDone();
+    void blockDone();
+    void timelineDone();
+    void tell(QString value);
 private:
     ui::Container *root;
-    Browser *browser;
+    Browser *browser,*info;
+    void menu();
+    void fullscreen();
+    bool full,autoNext,background,listen;
+    QVariantMap entry(const QString &id)const;
     bool browsing;
     layout::Plan plan;
     float dpi;
     QSize dimensions;
     ui::Container *frame,*track,*rail,*fill,*dot,*comment,*keys[layout::Actions];
     ui::ForeignWindowControl *video;
-    ui::Label *brand,*title,*detail,*clockText,*status,*cue,*poster,*hint,*captions[layout::Actions];
+    ui::Label *brand,*clockText,*status,*cue,*poster,*hint,*captions[layout::Actions];
     ui::Control *logo;
-    ui::Label *shadow;
+    ui::Label *shadow,*subText,*subShadow,*ticker;
     ui::TranslateTransition *scroll;
     QElapsedTimer animationTime;
     playback::Motion motion;
@@ -68,10 +80,11 @@ private:
     Engine *engine;
     QNetworkAccessManager network;
     Catalog catalog;
+    Caption subtitle;
     Stream stream;
     Updater updater;
     QTimer heartbeat;
-    QElapsedTimer launch,transient,advance,metrics;
+    QElapsedTimer launch,transient,advance;
     QString partLine;
     int viewMs,urlMs;
     int generation,position,duration,volume,preview,index,pendingResume,firstFrame;
@@ -92,6 +105,16 @@ private:
     void prompt(bool parts);
     void load(bool offline,const QString &id,int page,bool resume);
     void jump(int target);
-    void tell(const QString &value);
+    void toggleCaption();
+    void renderSubtitle();
+    void styles();
+    void timeline();
+    void block();
+    bool allowed(int ms,const Note &note)const;
+    void readStyles();
+    int colorIndex,fontIndex,speedIndex,density,opacity,coverage;
+    bool bottom,hideRepeats,hideFixed,subtitles;
+    QStringList blocked;
+    QList<int> moments;
 };
 #endif

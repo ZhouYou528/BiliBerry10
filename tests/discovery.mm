@@ -2,6 +2,7 @@
 // Only for the macOS host. This file is never shipped in the BAR.
 #import <Foundation/Foundation.h>
 #include "Discovery.h"
+#include "CaptionData.h"
 #include <assert.h>
 using namespace discover;
 static QVariant decode(id v){
@@ -36,11 +37,24 @@ int main(int argc,char **argv){
         assert(picture("//i0.hdslb.com.evil/bfs/x.jpg").isEmpty());
         assert(picture("https://i0.hdslb.com/bfs/../x.jpg").isEmpty());
         assert(!picture("//i1.hdslb.com/bfs/archive/a.jpg").isEmpty());
+        QVariantMap en,zh,bad;
+        en["lan"]=QString("en");en["subtitle_url"]=QString("//aisubtitle.hdslb.com/a");
+        zh["lan"]=QString("zh-CN");zh["subtitle_url"]=QString("https://aisubtitle.hdslb.com/b");
+        bad["lan"]=QString("zh");bad["subtitle_url"]=QString("https://aisubtitle.hdslb.com.evil/path");
+        assert(caption::select(QVariantList()<<bad).isEmpty());
+        assert(caption::select(QVariantList()<<en<<bad<<zh).endsWith("/b"));
+        caption::Track track;
+        QVariantMap line;line["from"]=0.5;line["to"]=1.8;line["content"]=QString("hello");
+        track.read(QVariantList()<<line);
+        assert(track.at(499).isEmpty()&&track.at(500)=="hello"&&track.at(1799)=="hello"&&track.at(1800).isEmpty());
+        assert(track.at(700)=="hello");
+        puts("PASS caption host, language priority, time boundaries and reverse seek");
         Screen regions(Zones);regions.zones();assert(regions.items.size()==12);
         for(int i=0;i<regions.items.size();++i)assert(!Screen(Region,"",regions.items[i].id).route().isEmpty());
         struct Fixture {const char *file;Mode mode;const char *key;};
         Fixture examples[]={{"hot",Hot,""},{"rank",Ranking,""},{"trends",Trends,""},{"zone",Region,"188"},
             {"search",Videos,"BlackBerry"},{"search2",Videos,"test"},{"user",Users,"BlackBerry"},
+            {"comments",Responses,"117856385699722"},{"thread",Thread,"117856385699722"},
             {"view",View,"BV1b7411N7P2"},{"related",Related,"BV1b7411N7P2"},{"space",Profile,"946974"},
             {"uploads",Uploads,"946974"},{"library",Library,"946974"},{"season",Season,"946974"}};
         for(unsigned i=0;i<sizeof(examples)/sizeof(*examples);++i){
@@ -57,6 +71,29 @@ int main(int argc,char **argv){
                     assert(!Screen(item.target,"",item.id,item.extra).route().isEmpty());
             }
             if(!screen.simple())assert(covers>0);
+            if(f.mode==Hot){
+                assert(screen.more);
+                Screen next=screen;next.batch=2;
+                assert(next.parse(load([NSString stringWithFormat:@"%s/more.json",argv[1]])));
+                assert(next.route().contains("pn=2&"));
+                const int before=screen.items.size();screen.scroll=256;screen.pick=2;
+                next.items.prepend(screen.items[1]);
+                Screen stale=next;stale.id="old";screen.append(stale);
+                assert(screen.items.size()==before&&screen.batch==1);
+                screen.append(next);
+                assert(screen.batch==2&&screen.scroll==256&&screen.pick==2);
+                assert(screen.items.size()<=before+next.items.size()-1);
+                assert(screen.items.size()>before);
+                next.batch=3;screen.append(next);assert(!screen.more);
+            }
+            if(f.mode==Responses){
+                bool child=false;
+                for(int j=0;j<screen.items.size();++j){
+                    Item it=screen.items[j];
+                    if(it.target==Thread)child=!Screen(Thread,"",it.id,it.extra).route().isEmpty();
+                }
+                assert(child&&screen.more);
+            }
             if(f.mode==View){
                 assert(!screen.parts.isEmpty()&&!screen.hero.extra.isEmpty());
                 assert(!Screen(View,"","BV1uJ411k7wy").parse(d));

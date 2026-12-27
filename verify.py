@@ -15,7 +15,7 @@ def elf_symbols(path,imported):
     return symbols
 def verify(which):
     out=Path('build')/which
-    version={'A':'0.1.0.1','B':'0.1.0.2','M2':'0.3.0.1'}[which]
+    version={'A':'0.1.0.1','B':'0.1.0.2','M3':'0.4.0.1'}[which]
     bar=out/('BiliBerry10-'+version+'-'+which+'.bar')
     with zipfile.ZipFile(bar) as z:
         assert z.testzip() is None
@@ -24,7 +24,7 @@ def verify(which):
         entries=re.findall(r'Archive-Asset-Name: (.+)\nArchive-Asset-SHA-512-Digest: (.+)',s)
         files={'native/BiliBerry10','native/bar-descriptor.xml','native/assets/icon.png','native/assets/.assets.index'}
         if which!='A':files.add('native/assets/beat.mp4')
-        if which=='M2':
+        if which=='M3':
             import ssl
             files.add('native/assets/isrg-root-x1.crt')
             pem=z.read('native/assets/isrg-root-x1.crt').decode('ascii')
@@ -37,10 +37,10 @@ def verify(which):
         assert m['Package-Architecture']=='armle-v7' and m['Entry-Point-Type']=='Qnx/Elf'
         assert m['Entry-Point-System-Actions']=='run_native' and m['Application-Development-Mode']=='true'
         permissions=set(re.findall('access_[a-z_]+',m.get('Entry-Point-User-Actions','')))
-        assert permissions=={'A':set(),'B':{'access_internet'},'M2':{'access_internet','access_shared'}}[which]
+        assert permissions=={'A':set(),'B':{'access_internet'},'M3':{'access_internet','access_shared'}}[which]
         assert z.read('native/BiliBerry10')==(out/'BiliBerry10').read_bytes()
         if which!='A':assert z.read('native/assets/beat.mp4')==Path('assets/beat.mp4').read_bytes()
-        if which=='M2':assert b'<autoOrients>true</autoOrients>' in z.read('native/bar-descriptor.xml')
+        if which=='M3':assert b'<autoOrients>true</autoOrients>' in z.read('native/bar-descriptor.xml')
     report=check_output([reader,'-d','-h','-l','-W',out/'BiliBerry10'],text=True)
     assert all(t in report for t in ('ELF32','ARM','/usr/lib/ldqnx.so.2','soft-float ABI','libbbcascades.so.1'))
     assert 'TEXTREL' not in report
@@ -53,9 +53,9 @@ def verify(which):
     assert not imports-avail,imports-avail
     print('PASS',which,len(files),'asset digests,',len(imports),'imports resolved against SDK')
     return m
-a,b,c=map(verify,['A','B','M2'])
+a,b,c=map(verify,['A','B','M3'])
 assert all(a[k]==b[k]==c[k] for k in ('Package-Id','Package-Author-Id','Package-Name','Application-Id'))
-assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.3.0.1')
+assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.4.0.1')
 print('PASS same app and author identity, increasing version')
 ff=next((root.parent/'toolchain/media/imageio_ffmpeg/binaries').glob('ffmpeg-macos-*'))
 def decode(*params):

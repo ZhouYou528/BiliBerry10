@@ -30,8 +30,8 @@ struct Motion {
         if(start==cue&&moving==running&&error>=-tolerance&&error<=tolerance)return false;
         cue=start;origin=age;running=moving;return true;
     }
-    float x(int area,int width)const{
-        return area-(area+width)*float(origin)/Duration;
+    float x(int area,int width,int duration=Duration)const{
+        return area-(area+width)*float(origin)/duration;
     }
 };
 }

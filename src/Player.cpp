@@ -15,6 +15,8 @@
 #include <bb/cascades/StockCurve>
 #include <bb/device/DisplayInfo>
 #include <bb/system/SystemPrompt>
+#include <bb/system/SystemDialog>
+#include <bb/system/SystemListDialog>
 #include <bb/system/SystemUiInputField>
 #include <bb/system/SystemUiButton>
 #include <QDir>
@@ -71,10 +73,13 @@ void Player::hit(Container *c,int action){
     connect(tap,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(clicked()));
     c->addGestureHandler(tap);
 }
-Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),prefs(QDir::homePath()+"/passport.ini",QSettings::IniFormat),
-    engine(new Engine),catalog(&network,this),stream(&network,this),generation(0),position(0),
+Player::Player():scene(new Container),root(new Container),full(false),autoNext(false),background(false),listen(false),browsing(true),dpi(0),prefs(QDir::homePath()+"/passport.ini",QSettings::IniFormat),
+    engine(new Engine),catalog(&network,this),subtitle(&network,this),stream(&network,this),generation(0),position(0),
     duration(0),volume(playback::volume(prefs.value("volume",100).toInt(),!prefs.contains("channelV2"))),preview(-1),index(0),
     pendingResume(0),firstFrame(-1),phase(Idle),local(false),dm(prefs.value("dm",true).toBool()),dialog(false),buffering(false){
+    subtitles=false;
+    connect(&subtitle,SIGNAL(status(QString)),this,SLOT(tell(QString)));
+    autoNext=prefs.value("autoplay",false).toBool();
     bv=prefs.value("lastBV","BV1b7411N7P2").toString();
     if(!wire::bv(bv.toAscii().constData()))bv="BV1b7411N7P2";
     index=qBound(0,prefs.value("part",0).toInt(),1023);
@@ -92,6 +97,10 @@ Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),
     connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
+    info=new Browser(&prefs,dpi,this,true);
+    attach(root,info->root);
+    info->root->setVisible(false);
+    connect(info,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
     root->setBackground(Color::fromARGB(bg));
     root->setFocusPolicy(FocusPolicy::KeyAndTouch);
     KeyListener *listener=new KeyListener;
@@ -123,6 +132,9 @@ Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),
     scroll->setEasingCurve(StockCurve::Linear);
     comment->addAnimation(scroll);
     comment->setVisible(false);
+    subShadow=label(frame,"",0xe0000000,true,1);
+    subText=label(frame,"",0xffffffff,true,1);
+    subShadow->setMultiline(true);subText->setMultiline(true);
     track=box(root,bg);
     rail=box(track,0xff414359);
     fill=box(track,rose);
@@ -130,15 +142,15 @@ Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),
     connect(track,SIGNAL(touch(bb::cascades::TouchEvent*)),this,SLOT(drag(bb::cascades::TouchEvent*)));
     clockText=label(root,"",soft,true);
     status=label(root,cn("就绪"),mint,false,2);
+    ticker=label(root,"",fg,true);
+    ticker->setVisible(false);readStyles();
     TapHandler *stats=new TapHandler;
     connect(stats,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(timing()));
     status->addGestureHandler(stats);
-    title=label(root,prefs.value("lastTitle",cn("公开视频试播")).toString(),fg,true);
-    detail=label(root,bv+"    /    P"+QString::number(index+1),soft);
-    const char *actions[Actions]={"本地样片","输入 BV","−10 秒","播放","+10 秒","上一 P","选集","下一 P","音量 −","弹幕","音量 +","更新"};
+    const char *actions[Actions]={"更多","连播","−10 秒","播放","+10 秒","弹幕","全屏"};
     for(int i=0;i<Actions;++i){
-        keys[i]=box(root,i==Play?rose:i==Input?0xff412638:panel);
-        captions[i]=label(keys[i],cn(actions[i]),i==Play?ink:i==Input?rose:fg,true,1);
+        keys[i]=box(root,i==Play?rose:i==AutoPlay?0xff412638:panel);
+        captions[i]=label(keys[i],cn(actions[i]),i==Play?ink:i==AutoPlay?rose:fg,true,1);
         hit(keys[i],i);
     }
     engine->moveToThread(&thread);
@@ -163,6 +175,9 @@ Player::Player():scene(new Container),root(new Container),browsing(true),dpi(0),
     plan.w=plan.h=0;
     resize(QRectF(0,0,screen.width(),screen.height()));
     controls();
+    connect(Application::instance(),SIGNAL(thumbnail()),this,SLOT(inactive()));
+    connect(Application::instance(),SIGNAL(invisible()),this,SLOT(inactive()));
+    connect(Application::instance(),SIGNAL(fullscreen()),this,SLOT(foreground()));
     connect(Application::instance(),SIGNAL(aboutToQuit()),this,SLOT(save()));
     QTimer *checkpoint=new QTimer(this);
     connect(checkpoint,SIGNAL(timeout()),this,SLOT(save()));
@@ -178,15 +193,19 @@ void Player::focus(){if(!browsing)root->requestFocus();}
 void Player::checkUpdate(){updater.check();}
 void Player::browse(){
     if(browsing||dialog)return;
-    save();++generation;phase=Idle;preview=-1;
+    if(full){fullscreen();return;}
+    subtitles=false;subtitle.clear();
+    info->suspend();info->root->setVisible(false);
+    listen=false;save();++generation;phase=Idle;position=duration=0;preview=-1;
     hideComment();video->setVisible(false);
     catalog.cancel();stream.close();emit stop();
     browsing=true;root->setVisible(false);browser->root->setVisible(true);
     browser->resume();
 }
 void Player::playFromBrowser(QString id,int part){
-    if(!browsing)return;
-    browser->suspend();browsing=false;
+    if(dialog)return;
+    if(browsing)browser->suspend();
+    browsing=false;
     browser->root->setVisible(false);root->setVisible(true);focus();
     if(id.isEmpty()){
         id=prefs.value("lastBV","BV1b7411N7P2").toString();
@@ -194,10 +213,13 @@ void Player::playFromBrowser(QString id,int part){
         int saved=qBound(0,prefs.value("part",0).toInt(),1023);
         if(part==-1){
             bv=id;index=saved;local=false;position=duration=0;pendingResume=0;
-            title->setText(bv);detail->setText(cn("输入 BV 号或链接"));
             controls();prompt(false);return;
         }
         load(part==-2,id,saved,true);return;
+    }
+    if(part<0){
+        int last=prefs.value("lastBV").toString()==id?prefs.value("part").toInt():0;
+        part=qBound(0,entry(id).value("part",last).toInt(),1023);
     }
     load(false,id,part,true);
 }
@@ -209,6 +231,12 @@ void Player::resize(const QRectF &rect){
     place(root,Box(0,0,w,h));place(browser->root,Box(0,0,w,h));
     browser->resize(w,h);
     int u=plan.unit;
+    Box pane=plan.watch();
+    place(info->root,pane);info->resize(pane.w,pane.h);
+    info->root->setVisible(!full&&!local&&!browsing&&catalog.bv==bv&&!catalog.pages.isEmpty());
+    if(full)plan.frame=Box(0,0,w,h);
+    track->setVisible(!full);clockText->setVisible(!full);status->setVisible(!full);
+    brand->setVisible(!full);logo->setVisible(!full);
     place(logo,plan.logo);text(brand,plan.brand,qMin(plan.brand.w/7,u*12/10));
     place(frame,plan.frame);fit();
     int middle=plan.frame.h/2;
@@ -219,9 +247,9 @@ void Player::resize(const QRectF &rect){
     place(rail,Box(0,(plan.track.h-thickness)/2,plan.track.w,thickness));
     text(clockText,plan.time,u*8/10);
     text(status,plan.state,u*8/10);
-    text(title,plan.title,u);
-    text(detail,plan.detail,u*8/10);
+    text(ticker,plan.state,u*8/10);
     for(int i=0;i<Actions;++i){
+        keys[i]->setVisible(!full);
         Box r=plan.keys[i];
         place(keys[i],r);
         text(captions[i],Box(0,0,r.w,r.h),qMin(u*9/10,r.w/5));
@@ -245,43 +273,101 @@ void Player::progress(){
 }
 void Player::hideComment(){
     if(motion.running)scroll->stop();
-    motion.clear();
+    motion.clear();ticker->setVisible(false);status->setVisible(!full);
     comment->setVisible(false);
 }
-void Player::renderComments(){
-    if(!dm||preview>=0||(phase!=Playing&&phase!=Paused)){hideComment();return;}
-    int delta;
-    QString value;
-    if(local){
-        delta=position%playback::Motion::Duration;
-        value=cn("BiliBerry  滚动弹幕测试");
-    }else{
-        QMap<int,QString>::const_iterator it=catalog.cues.upperBound(position);
-        if(it==catalog.cues.constBegin()){hideComment();return;}
-        --it;value=it.value();delta=position-it.key();
+void Player::renderSubtitle(){
+    QString line;
+    if(!local&&subtitles&&preview<0&&(phase==Playing||phase==Paused))line=subtitle.track.at(position);
+    bool show=!line.isEmpty();
+    subText->setVisible(show);subShadow->setVisible(show);
+    if(!show)return;
+    if(subText->text()!=line){subText->setText(line);subShadow->setText(line);}
+    int u=plan.unit,w=plan.frame.w;
+    int px=qMax(10,qMin(u,w/qMax(1,(line.size()+1)/2)));
+    int height=px*31/10,y=plan.frame.h-height-u/4;
+    text(subShadow,Box(2,y+2,w-4,height),px);
+    text(subText,Box(0,y,w-4,height),px);
+}
+void Player::toggleCaption(){
+    if(local||bv!=catalog.bv||index>=catalog.pages.size()){tell(cn("请先打开在线视频"));return;}
+    subtitles=!subtitles;
+    if(subtitles){tell(cn("读取字幕"));subtitle.load(bv,catalog.pages[index].cid);}
+    else{subtitle.clear();tell(cn("字幕关"));}
+    renderSubtitle();
+}
+bool Player::allowed(int ms,const Note &note)const{
+    if(hideFixed&&note.mode>=4)return false;
+    for(int i=0;i<blocked.size();++i)if(note.text.contains(blocked[i],Qt::CaseInsensitive))return false;
+    if(hideRepeats){
+        QMap<int,Note>::const_iterator it=catalog.cues.lowerBound(ms);
+        while(it!=catalog.cues.constBegin()){
+            --it;if(ms-it.key()>30000)break;
+            if(it.value().text==note.text)return false;
+        }
     }
-    if(delta>=playback::Motion::Duration){hideComment();return;}
-    bool moving=phase==Playing&&!buffering&&advance.elapsed()<450;
+    return true;
+}
+void Player::renderComments(){
+    renderSubtitle();
+    if(background||!dm||preview>=0||(phase!=Playing&&phase!=Paused)||(bottom&&full)){hideComment();return;}
+    static const int durations[]={6500,5000,3600},intervals[]={6000,3000,2000};
+    static const unsigned colors[]={0,0xffffff,0xff96bc,0x80ceff,0x83f5c0,0xffe274};
+    int duration=durations[speedIndex],delta=position%duration;
+    unsigned mode=1,color=0xffffff;
+    QString value;
+    if(local)value=cn("BiliBerry  滚动弹幕测试");
+    else{
+        QMap<int,Note>::const_iterator it=catalog.cues.upperBound(position);
+        while(it!=catalog.cues.constBegin()){
+            --it;delta=position-it.key();
+            if(delta>=duration)break;
+            if(!allowed(it.key(),it.value()))continue;
+            QMap<int,Note>::const_iterator prev=it;
+            if(prev!=catalog.cues.constBegin()){
+                --prev;
+                if(prev.key()/intervals[density]==it.key()/intervals[density]&&allowed(prev.key(),prev.value()))continue;
+            }
+            value=it.value().text;mode=it.value().mode;color=it.value().color;break;
+        }
+        if(value.isEmpty()){hideComment();return;}
+    }
+    if(colorIndex)color=colors[colorIndex];
+    color|=0xff000000;
+    if(bottom){
+        if(motion.cue==position-delta)return;
+        motion.cue=position-delta;
+        comment->setVisible(false);status->setVisible(false);ticker->setVisible(true);
+        ticker->textStyle()->setColor(Color::fromARGB(color));ticker->setText(value);return;
+    }
+    bool fixed=mode>=4;
+    bool moving=!fixed&&phase==Playing&&!buffering&&advance.elapsed()<450;
     bool wasRunning=motion.running;
     int elapsed=wasRunning?int(animationTime.elapsed()):0;
+    if(fixed&&motion.cue==position-delta)return;
     if(!motion.update(position-delta,delta,moving,elapsed))return;
     if(wasRunning)scroll->stop();
-    int u=plan.unit;
+    int u=plan.unit*(8+fontIndex*2)/10;
+    int maxLetters=qMax(3,plan.frame.w/u-1);
+    if(value.size()>maxLetters)value=value.left(maxLetters-1)+cn("…");
     int width=qMin(plan.frame.w,(value.size()+2)*u);
     cue->setText(value);shadow->setText(value);
-    int pad=qMax(1,u/20);
-    place(comment,Box(0,u,width,u*2));
+    cue->textStyle()->setColor(Color::fromARGB(color));
+    shadow->textStyle()->setColor(Color::fromARGB((color&0xffffff)<0x333333?0xc0ffffff:0xc0000000));
+    int pad=qMax(1,u/20),range=(plan.frame.h-2*u)*(coverage+1)/3;
+    int top=mode==4?qMax(0,plan.frame.h-u*(subtitles?6:3)):mode==5?0:
+        qMax(0,range*((position-delta)/2000%4)/4);
+    place(comment,Box(0,top,width,u*2));
     text(shadow,Box(pad,pad,width-pad,u*2-pad),u*9/10);
     text(cue,Box(0,0,width-pad,u*2-pad),u*9/10);
-    float x=motion.x(plan.frame.w,width);
+    float x=fixed?(plan.frame.w-width)/2:motion.x(plan.frame.w,width,duration);
     comment->setTranslationX(x);
     comment->setVisible(true);
     if(moving){
         scroll->setFromX(x);
         scroll->setToX(-width);
-        scroll->setDuration(playback::Motion::Duration-delta);
-        animationTime.start();
-        scroll->play();
+        scroll->setDuration(duration-delta);
+        animationTime.start();scroll->play();
     }
 }
 void Player::controls(){
@@ -293,12 +379,9 @@ void Player::controls(){
     QString play=phase==Playing?cn("暂停"):phase==Finished?cn("重播"):phase==Failed?cn("重试"):
                  loading?cn("取消"):phase==Paused||pendingResume?cn("继续"):cn("播放");
     captions[Play]->setText(play);
-    captions[Local]->setText(local?cn("回到在线"):cn("本地样片"));
+    captions[AutoPlay]->setText(autoNext?cn("连播 开"):cn("连播 关"));
     captions[Comments]->setText(dm?cn("弹幕 开"):cn("弹幕 关"));
     int count=local||catalog.bv!=bv?0:catalog.pages.size();
-    captions[Part]->setText(count>0?QString("P%1 / %2").arg(index+1).arg(count):cn("选集"));
-    keys[Previous]->setOpacity(count>0&&index>0?1.f:.48f);
-    keys[Next]->setOpacity(index+1<count?1.f:.48f);
     if(phase==Idle)poster->setText(pendingResume?cn("继续播放  ")+stamp(pendingResume):cn("点按播放"));
     else if(phase==Failed)poster->setText(cn("播放未成功"));
     else if(phase==Finished)poster->setText(cn("已播完"));
@@ -311,10 +394,11 @@ void Player::controls(){
 }
 void Player::save(){
     prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
-    if(!local&&(phase==Finished||position>0)&&index<catalog.pages.size()&&catalog.bv==bv){
-        prefs.setValue("lastBV",bv);prefs.setValue("lastTitle",catalog.title);
+    if(!browsing&&!local&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
+        prefs.setValue("lastBV",bv);
         prefs.setValue("part",index);prefs.setValue("cid",catalog.pages[index].cid);
-        prefs.setValue("ms",phase==Finished||position+3000>=duration?0:position);
+        int ms=phase==Finished||(duration>0&&position+3000>=duration)?0:position;
+        prefs.setValue("ms",ms);browser->record(catalog.viewData,index,ms);
     }
     prefs.sync();
 }
@@ -322,24 +406,27 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     save();
     ++generation;
     stream.close();catalog.cancel();emit stop();
+    subtitles=false;subtitle.clear();
+    info->suspend();info->root->setVisible(false);
     local=offline;bv=id;index=page;
     position=duration=0;preview=-1;firstFrame=-1;buffering=false;
-    viewMs=urlMs=-1;metrics.invalidate();partLine.clear();
+    viewMs=urlMs=-1;partLine.clear();
     problem.clear();transient.invalidate();
     launch.start();advance.start();
     pendingResume=resume&&!offline&&prefs.value("lastBV").toString()==bv&&
                   prefs.value("part").toInt()==page?prefs.value("ms",0).toInt():0;
+    if(resume&&!offline){
+        QVariantMap prior=entry(id);
+        if(!prior.isEmpty()&&prior.value("part").toInt()==page)pendingResume=prior.value("ms").toInt();
+    }
     if(local){
         phase=Starting;dimensions=QSize(640,360);duration=10000;
-        title->setText(cn("本地音画测试"));
-        detail->setText(cn("数字 1 至 4 各响一声    ·    T 回到在线"));
         fit();controls();
         emit start(generation,QUrl::fromLocalFile(QDir::current().absoluteFilePath("app/native/assets/beat.mp4")),
                    video->windowId(),video->windowGroup(),volume,0);
     }else{
         phase=Fetching;
-        title->setText(bv);detail->setText(cn("正在连接哔哩哔哩"));
-        controls();catalog.load(bv,index,browser->cachedView(bv));
+        controls();catalog.load(bv,index);
     }
 }
 void Player::details(){
@@ -347,10 +434,10 @@ void Player::details(){
     index=catalog.part;
     const VideoPart &p=catalog.pages[index];
     dimensions=p.dimensions;duration=p.duration;
-    if(prefs.value("cid").toString()!=p.cid)pendingResume=0;
-    title->setText(catalog.title);
+    if(entry(bv).value("cid",prefs.value("cid")).toString()!=p.cid)pendingResume=0;
+    info->bindVideo(catalog.viewData,index);
+    info->root->setVisible(!full);
     partLine=catalog.owner+(catalog.pages.size()>1?QString("   /   P%1  ").arg(index+1)+p.name:"    /    "+bv);
-    detail->setText(partLine);
     fit();controls();
 }
 void Player::ready(QList<QUrl> sources,int size,int ms){
@@ -372,6 +459,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     Phase before=phase;
     if(state==bb::multimedia::MediaState::Started)phase=Playing;
     if(state==bb::multimedia::MediaState::Paused)phase=Paused;
+    if(phase==Playing&&before!=Playing&&background&&!listen)emit command(generation,Engine::Pause,0);
     if(before==Paused&&phase==Playing)advance.restart();
     bool changed=ms>=0&&ms<=86400000&&ms!=position;
     if(changed){
@@ -404,9 +492,14 @@ void Player::issue(int id,int action,int code){
 void Player::completed(int id){
     if(generation!=id)return;
     phase=Finished;position=duration;pendingResume=0;
+    if(autoNext&&!local&&!background&&!dialog){
+        if(index+1<catalog.pages.size()){load(false,bv,index+1,false);return;}
+        QString next=info->nextInSet(bv);
+        if(!next.isEmpty()&&next!=bv){load(false,next,0,false);return;}
+    }
     save();++generation;stream.close();catalog.cancel();emit stop();controls();
 }
-void Player::tell(const QString &value){
+void Player::tell(QString value){
     transient.start();status->setText(value);
 }
 void Player::updateStatus(QString value){
@@ -416,27 +509,31 @@ void Player::updateStatus(QString value){
 }
 void Player::prepareInstall(){
     save();
-    if(phase==Playing)emit command(generation,Engine::Toggle,0);
+    if(phase==Playing)emit command(generation,Engine::Pause,0);
 }
 static QString seconds(int ms){
     return ms<0?QString("-"):QString::number(ms/1000.,'f',1);
 }
 void Player::timing(){
-    if(!generation||local||urlMs<0||partLine.isEmpty())return;
-    if(metrics.isValid()){metrics.invalidate();detail->setText(partLine);return;}
-    metrics.start();
-    detail->setText(cn("秒   详情 %1   地址 %2   首包 %3   起播 %4")
-        .arg(seconds(viewMs)).arg(seconds(urlMs)).arg(seconds(stream.firstDataMs)).arg(seconds(firstFrame)));
+    if(!generation||local||urlMs<0||partLine.isEmpty()||dialog)return;
+    SystemDialog *p=new SystemDialog(this);
+    p->setTitle(cn("播放信息"));
+    p->setBody(partLine+cn("\n%1 × %2    ·    %3 KiB/s（均值）\n头部预读 %4 KiB    ·    %5 次读取\n详情 %6 秒    地址 %7 秒\n首包 %8 秒    起播 %9 秒")
+        .arg(dimensions.width()).arg(dimensions.height()).arg(stream.averageRate()).arg(stream.headSize()/1024)
+        .arg(stream.requests).arg(seconds(viewMs)).arg(seconds(urlMs)).arg(seconds(stream.firstDataMs)).arg(seconds(firstFrame)));
+    p->confirmButton()->setLabel(cn("关闭"));p->cancelButton()->setLabel(QString());
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),p,SLOT(deleteLater()));
+    p->show();
 }
 void Player::watch(){
-    if(metrics.isValid()&&metrics.elapsed()>8000)timing();
+
     if((phase==Starting||phase==Playing)&&advance.elapsed()>30000){
         fail(problem.isEmpty()?cn("播放超时，请重试"):problem);return;
     }
     if(!updateMessage.isEmpty()){status->setText(updateMessage);return;}
     if(transient.isValid()&&transient.elapsed()<2400)return;
     QString s;
-    if(phase==Idle)s=cn("M2    ·    " APP_VERSION);
+    if(phase==Idle)s=cn("M3    ·    " APP_VERSION);
     if(phase==Fetching||phase==Starting)s=cn("加载中  %1 秒").arg(launch.elapsed()/1000);
     if(phase==Paused)s=cn("已暂停    ·    音量 %1").arg(volume);
     if(phase==Playing){
@@ -463,12 +560,34 @@ void Player::drag(TouchEvent *e){
     }
     progress();renderComments();
 }
-void Player::clicked(){invoke(sender()->property("choice").toInt());}
+void Player::clicked(){
+    int action=sender()->property("choice").toInt();
+    if(full){fullscreen();return;}
+    if(action==MoreTools)menu();
+    else if(action==AutoPlay){autoNext=!autoNext;prefs.setValue("autoplay",autoNext);controls();}
+    else if(action==FullMode)fullscreen();
+    else invoke(action);
+}
 void Player::press(KeyEvent *e){
     if(browsing||dialog)return;
     QString k=e->unicode().toLower();
-    if(k=="x"||e->key()==KEYCODE_ESCAPE||e->key()==KEYCODE_BACKSPACE){browse();return;}
+    if(k=="x"||e->key()==KEYCODE_ESCAPE||e->key()==KEYCODE_BACKSPACE){
+        if(full||!info->popPanel())browse();
+        return;
+    }
     if(k==" "||e->key()==32||e->keycap()==32)invoke(Play);
+    else if(k=="f")fullscreen();
+    else if(k=="a"){autoNext=!autoNext;prefs.setValue("autoplay",autoNext);controls();}
+    else if(k=="m")menu();
+    else if(k=="s")toggleCaption();
+    else if(k=="z")styles();
+    else if(k=="w")timeline();
+    else if(k=="h"&&!full)info->panel(4);
+    else if(!full&&k=="c")info->panel(1);
+    else if(!full&&k=="e")info->panel(3);
+    else if(!full&&e->key()==KEYCODE_UP)info->control(-1);
+    else if(!full&&e->key()==KEYCODE_DOWN)info->control(1);
+    else if(!full&&e->key()==KEYCODE_RETURN)info->control(0);
     else if(k=="g")invoke(Input);
     else if(k=="u")invoke(Update);
     else if(k=="v")timing();
@@ -527,7 +646,10 @@ void Player::prompt(bool parts){
 void Player::promptDone(){
     SystemPrompt *p=static_cast<SystemPrompt*>(sender());
     p->deleteLater();dialog=false;focus();
-    if(p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    if(p->result()!=SystemUiResult::ConfirmButtonSelection){
+        if(phase==Idle&&!p->property("part").toBool())browse();
+        return;
+    }
     QString s=p->inputFieldTextEntry().trimmed();
     if(p->property("part").toBool()){
         int n=s.toInt();
@@ -554,4 +676,168 @@ Q_DECL_EXPORT int main(int argc,char **argv){
     page->setContent(player.scene);
     app.setScene(page);
     return Application::exec();
+}
+
+QVariantMap Player::entry(const QString &id)const{
+    QVariantList rows=prefs.value("recent").toList();
+    for(int i=0;i<rows.size();++i){
+        QVariantMap row=rows[i].toMap();
+        if(row.value("id").toString()==id)return row;
+    }
+    return QVariantMap();
+}
+void Player::fullscreen(){
+    int w=plan.w,h=plan.h;
+    full=!full;plan.w=0;resize(QRectF(0,0,w,h));focus();
+}
+void Player::menu(){
+    if(dialog)return;
+    dialog=true;
+    SystemListDialog *p=new SystemListDialog(this);
+    p->setTitle(local?cn("本地测试"):catalog.bv==bv?catalog.title:bv);
+    p->appendItem(cn("从头播放"));
+    p->appendItem(cn("上一 P"));
+    p->appendItem(cn("选择分 P"));
+    p->appendItem(cn("下一 P"));
+    p->appendItem(cn("降低音量"));
+    p->appendItem(cn("提高音量"));
+    p->appendItem(cn("输入 BV 号或链接"));
+    p->appendItem(local?cn("回到在线"):cn("本地音画测试"));
+    p->appendItem(cn("检查更新"));
+    p->appendItem(cn("弹幕样式与过滤"));
+    p->appendItem(cn("弹幕时间线"));
+    p->appendItem(subtitles?cn("关闭字幕"):cn("加载字幕"));
+    p->appendItem(cn("播放信息"));
+    p->appendItem(cn("视频合集"));
+    p->appendItem(listen?cn("关闭后台听"):cn("开启后台听（本次）"));
+    p->confirmButton()->setLabel(cn("确定"));
+    p->cancelButton()->setLabel(cn("取消"));
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(menuDone()));
+    p->show();
+}
+void Player::menuDone(){
+    SystemListDialog *p=static_cast<SystemListDialog*>(sender());
+    dialog=false;p->deleteLater();focus();
+    if(p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    int action=p->selectedIndices().value(0,-1);
+    const int map[]={Previous,Part,Next,Quieter,Louder,Input,Local,Update};
+    if(action==0)load(local,bv,index,false);
+    else if(action>0&&action<=8)invoke(map[action-1]);
+    else if(action==9)styles();
+    else if(action==10)timeline();
+    else if(action==11)toggleCaption();
+    else if(action==12)timing();
+    else if(action==13)info->panel(4);
+    else if(action==14){listen=!listen;tell(listen?cn("允许后台听"):cn("切后台暂停"));}
+}
+
+void Player::readStyles(){
+    colorIndex=qBound(0,prefs.value("ink",0).toInt(),5);
+    fontIndex=qBound(0,prefs.value("size",1).toInt(),2);
+    density=qBound(0,prefs.value("density",1).toInt(),2);
+    speedIndex=qBound(0,prefs.value("speed",1).toInt(),2);
+    opacity=qBound(0,prefs.value("opacity",2).toInt(),2);
+    coverage=qBound(0,prefs.value("coverage",1).toInt(),2);
+    bottom=prefs.value("bottom",false).toBool();
+    hideRepeats=prefs.value("unique",false).toBool();
+    hideFixed=prefs.value("scrollOnly",false).toBool();
+    blocked=prefs.value("blocked").toStringList().mid(0,10);
+    comment->setOpacity((50+25*opacity)/100.f);
+    ticker->setOpacity((50+25*opacity)/100.f);
+}
+void Player::styles(){
+    if(dialog)return;
+    dialog=true;
+    const char *colors[]={"原色","白","粉","蓝","绿","黄"};
+    const char *sizes[]={"小","中","大"},*speeds[]={"慢","中","快"};
+    int seconds[]={6,3,2};
+    SystemListDialog *p=new SystemListDialog(this);
+    p->setTitle(cn("弹幕设置    ·    选择切换"));
+    p->appendItem(bottom?cn("位置    底栏"):cn("位置    画面"));
+    p->appendItem(cn("颜色    ")+cn(colors[colorIndex]));
+    p->appendItem(cn("字号    ")+cn(sizes[fontIndex]));
+    p->appendItem(cn("滚动速度    ")+cn(speeds[speedIndex]));
+    p->appendItem(cn("不透明度    %1%").arg(50+opacity*25));
+    p->appendItem(cn("滚动区域    %1/3").arg(coverage+1));
+    p->appendItem(cn("采样间隔    %1 秒").arg(seconds[density]));
+    p->appendItem(hideRepeats?cn("重复过滤    开"):cn("重复过滤    关"));
+    p->appendItem(hideFixed?cn("隐藏固定弹幕    开"):cn("隐藏固定弹幕    关"));
+    p->appendItem(cn("屏蔽词    %1 个").arg(blocked.size()));
+    p->confirmButton()->setLabel(cn("调整"));p->cancelButton()->setLabel(cn("完成"));
+    p->setDismissOnSelection(true);
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(styleDone()));
+    p->show();
+}
+void Player::styleDone(){
+    SystemListDialog *p=static_cast<SystemListDialog*>(sender());
+    dialog=false;p->deleteLater();focus();
+    if(p->result()!=SystemUiResult::ConfirmButtonSelection&&p->result()!=SystemUiResult::ItemSelection)return;
+    switch(p->selectedIndices().value(0,-1)){
+    case 0:prefs.setValue("bottom",!bottom);break;
+    case 1:prefs.setValue("ink",(colorIndex+1)%6);break;
+    case 2:prefs.setValue("size",(fontIndex+1)%3);break;
+    case 3:prefs.setValue("speed",(speedIndex+1)%3);break;
+    case 4:prefs.setValue("opacity",(opacity+1)%3);break;
+    case 5:prefs.setValue("coverage",(coverage+1)%3);break;
+    case 6:prefs.setValue("density",(density+1)%3);break;
+    case 7:prefs.setValue("unique",!hideRepeats);break;
+    case 8:prefs.setValue("scrollOnly",!hideFixed);break;
+    case 9:block();return;
+    default:return;
+    }
+    prefs.sync();hideComment();readStyles();renderComments();
+    styles();
+}
+void Player::block(){
+    SystemPrompt *p=new SystemPrompt(this);dialog=true;
+    p->setTitle(cn("屏蔽词"));
+    p->setBody(cn("空格分隔，最多 10 个。清空后不再过滤关键词。"));
+    p->inputField()->setMaximumLength(160);
+    p->inputField()->setDefaultText(blocked.join(" "));
+    p->confirmButton()->setLabel(cn("保存"));p->cancelButton()->setLabel(cn("取消"));
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(blockDone()));
+    p->show();
+}
+void Player::blockDone(){
+    SystemPrompt *p=static_cast<SystemPrompt*>(sender());
+    dialog=false;p->deleteLater();focus();
+    if(p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    blocked=p->inputFieldTextEntry().simplified().split(' ',QString::SkipEmptyParts).mid(0,10);
+    prefs.setValue("blocked",blocked);prefs.sync();hideComment();renderComments();
+}
+void Player::timeline(){
+    if(dialog)return;
+    if(local||catalog.cues.isEmpty()){tell(cn("暂无弹幕，请开启后重试"));return;}
+    moments.clear();
+    SystemListDialog *p=new SystemListDialog(this);
+    p->setTitle(cn("已加载的弹幕"));
+    for(QMap<int,Note>::const_iterator it=catalog.cues.constBegin();it!=catalog.cues.constEnd();++it){
+        if(!allowed(it.key(),it.value()))continue;
+        moments.append(it.key());p->appendItem(stamp(it.key())+"   "+it.value().text);
+    }
+    if(moments.isEmpty()){delete p;tell(cn("已过滤全部弹幕"));return;}
+    dialog=true;p->setProperty("generation",generation);
+    p->confirmButton()->setLabel(cn("跳转"));p->cancelButton()->setLabel(cn("取消"));
+    connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(timelineDone()));
+    p->show();
+}
+void Player::timelineDone(){
+    SystemListDialog *p=static_cast<SystemListDialog*>(sender());
+    dialog=false;p->deleteLater();focus();
+    if(p->property("generation").toInt()!=generation||p->result()!=SystemUiResult::ConfirmButtonSelection)return;
+    int i=p->selectedIndices().value(0,-1);
+    if(i>=0&&i<moments.size())jump(moments[i]);
+}
+
+void Player::inactive(){
+    if(background)return;
+    background=true;
+    if(!browsing){
+        if(!listen&&phase==Playing)emit command(generation,Engine::Pause,0);
+        hideComment();save();
+    }
+}
+void Player::foreground(){
+    background=false;
+    if(!browsing){focus();renderComments();}
 }

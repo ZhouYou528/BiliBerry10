@@ -11,22 +11,37 @@
 #include <bb/cascades/Label>
 #include <bb/cascades/ImageView>
 #include <bb/cascades/TextField>
+#include <bb/cascades/ScrollView>
+#include <bb/cascades/TouchEvent>
 #include <bb/cascades/KeyEvent>
 class Browser : public QObject {
     Q_OBJECT
 public:
-    Browser(QSettings *settings,float density,QObject *parent);
+    Browser(QSettings *settings,float density,QObject *parent,bool embedded=false);
+    void bindVideo(const QVariantMap &data,int part);
+    void panel(int index);
+    bool popPanel();
+    QString nextInSet(const QString &bv)const;
+    void record(const QVariantMap &data,int index,int ms);
+    void control(int code);
     ~Browser();
     bb::cascades::Container *root;
     void resize(int width,int height);
     void resume();
     void suspend();
-    QVariantMap cachedView(const QString &id)const;
+
 signals:
     void play(QString id,int index);
     void update();
 private slots:
     void tap();
+    void scrolled(QRectF rect,float zoom);
+    void settled(QRectF rect,float zoom);
+    void touch(bb::cascades::TouchEvent *e);
+    void restore();
+    void more();
+    void refreshList();
+    void menuDone();
     void key(bb::cascades::KeyEvent *event);
     void submit();
     void suggest(QString value);
@@ -42,26 +57,33 @@ private slots:
     void begin();
     void status(QString value);
 private:
-    enum Button { Back, Find, Resume, Upgrade, Tab0, Tab1, Tab2, Tab3, Prev, Next, Style, Reload,
-                  Cell, Banner=Cell+shelf::MaxCells, Home };
+    enum Button { Back, Find, Resume, Upgrade, Tab0, Tab1, Tab2, Tab3,
+                  Cell, Banner=Cell+shelf::MaxCells, Home, Style, Reload };
     struct Tile {
         bb::cascades::Container *box,*mark;
         bb::cascades::Label *name,*sub,*badge;
         bb::cascades::ImageView *art;
         QString source;
+        int index;
     };
     bb::cascades::Container *buttons[Cell],*underline;
-    bb::cascades::Label *names[Cell],*caption,*counter,*empty;
+    bb::cascades::Label *names[Cell],*caption,*counter;
     bb::cascades::TextField *input;
     Tile tiles[shelf::MaxCells+1];
+    bb::cascades::ScrollView *viewport;
+    bb::cascades::Container *sheet,*endBox;
+    bb::cascades::Label *endText;
+    bool embedded,restoring,pulling;
+    int startPart,lastRow,topRow,anchor,startY;
+    discover::Screen videoPage;
+    QString aid;
     QSettings *prefs;
     float dpi;
     int style,w,h;
     shelf::Grid grid;
     discover::Screen page,pending;
     QList<discover::Screen> history;
-    QVariantMap lastView;
-    QElapsedTimer viewTime,visitorTime;
+    QElapsedTimer visitorTime;
     QString message,updateText;
     QStringList words;
     bool visitor,active,started,failed,clearing;
@@ -81,12 +103,14 @@ private:
     void choose(int action);
     void tab(int action);
     void open(const discover::Item &item);
-    void flip(int direction);
+    void window(bool force=false);
+    void extend();
+    void checkTail();
+    void recent();
     void move(int direction);
     void show(const discover::Screen &next,bool remember=true);
     void goBack();
     void search(bool users);
-    void playDetail();
     void fetch(const discover::Screen &next);
     void send();
     void error(const QString &reason);

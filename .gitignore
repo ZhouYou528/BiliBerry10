@@ -1,0 +1,11 @@
+build/
+__pycache__/
+*.log
+.DS_Store
+*.bar
+*.p12
+*.pem
+*.key
+*.csk
+*.db
+.env*

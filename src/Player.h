@@ -1,0 +1,80 @@
+#ifndef BILIBERRY_PLAYER_H
+#define BILIBERRY_PLAYER_H
+#include "Catalog.h"
+#include "Engine.h"
+#include "Layout.h"
+#include "Updater.h"
+#include <QThread>
+#include <QSettings>
+#include <QElapsedTimer>
+#include <bb/cascades/Container>
+#include <bb/cascades/ForeignWindowControl>
+#include <bb/cascades/Label>
+#include <bb/cascades/KeyEvent>
+#include <bb/cascades/TouchEvent>
+namespace ui=bb::cascades;
+class Player : public QObject {
+    Q_OBJECT
+public:
+    Player();
+    ~Player();
+    ui::Container *root;
+signals:
+    void start(int id,QUrl source,QString window,QString group,int volume,int resume);
+    void command(int id,int action,int value);
+    void stop();
+private slots:
+    void resize(const QRectF &rect);
+    void focus();
+    void press(bb::cascades::KeyEvent *e);
+    void drag(bb::cascades::TouchEvent *e);
+    void clicked();
+    void promptDone();
+    void details();
+    void ready(QList<QUrl> sources,int size,int ms);
+    void refresh(int id,int state,int position,int ms,QSize dimensions);
+    void issue(int id,int action,int code);
+    void completed(int id);
+    void fail(QString text);
+    void streamError(QString text);
+    void watch();
+    void save();
+    void updateStatus(QString value);
+    void prepareInstall();
+private:
+    layout::Plan plan;
+    float dpi;
+    QSize dimensions;
+    ui::Container *frame,*track,*rail,*fill,*dot,*comment,*keys[layout::Actions];
+    ui::ForeignWindowControl *video;
+    ui::Label *brand,*title,*detail,*clockText,*status,*cue,*poster,*hint,*captions[layout::Actions];
+    ui::Control *logo;
+    QSettings prefs;
+    QThread thread;
+    Engine *engine;
+    QNetworkAccessManager network;
+    Catalog catalog;
+    Stream stream;
+    Updater updater;
+    QTimer heartbeat;
+    QElapsedTimer launch,transient,advance;
+    int generation,position,duration,volume,preview,index,pendingResume,firstFrame;
+    QString bv,problem,updateMessage;
+    enum Phase { Idle, Fetching, Starting, Playing, Paused, Finished, Failed };
+    Phase phase;
+    bool local,dm,dialog;
+    ui::Container *box(ui::Container*,unsigned color);
+    ui::Label *label(ui::Container*,const QString&,unsigned color,bool bold=false,int align=0);
+    void hit(ui::Container*,int action);
+    void text(ui::Label*,layout::Box,int pixels);
+    void fit();
+    void controls();
+    void progress();
+    void renderComments();
+    void invoke(int action);
+    void prompt(bool parts);
+    void load(bool offline,const QString &id,int page,bool resume);
+    void jump(int target);
+    void tell(const QString &value);
+};
+#endif

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+    <id>app.biliberry.passportlab</id>
+    <name>BiliBerry 10</name>
+    <versionNumber>@VERSION@</versionNumber>
+    <buildId>@BUILD@</buildId>
+    <description>BiliBerry native playback test for BlackBerry Passport.</description>
+    <author>BiliBerry Lab</author>
+    <icon><image>assets/icon.png</image></icon>
+    <initialWindow>
+        <autoOrients>false</autoOrients>
+        <systemChrome>none</systemChrome>
+    </initialWindow>
+    <configuration name="Device-Debug">
+        <platformArchitecture>armle-v7</platformArchitecture>
+        <asset path="BiliBerry10" entry="true" type="Qnx/Elf">BiliBerry10</asset>
+    </configuration>
+    <asset path="assets/icon.png">assets/icon.png</asset>
+    @MEDIA@
+    <permission system="true">run_native</permission>
+    @NET@
+    <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib"/>
+</qnx>

@@ -1,6 +1,6 @@
 BiliBerry10/1
 app.biliberry.passportlab
-0.3.0.1
-300884
-ab41e9c982fb129d85e51c2b5cba2169d93ab10feb445ef2976f49a8f91ec762
-较内测0.2.0.2 新增浏览搜索，优化更新连接
+0.4.0.1
+323509
+7f3a75a866561dc2e086e76b24dac1ee59a9c38af98f15c473c952af86611ed5
+较内测0.3.0.1 连续浏览、点开即播、修封面

@@ -32,7 +32,8 @@ void Account::abort(){
 }
 bool Account::logged()const{return !mid.isEmpty()&&expiry>now()&&expiry<=now()+2592000&&valid(session);}
 void Account::forget(){
-    mid.clear();profile.clear();mix.clear();abort();
+    mid.clear();profile.clear();mix.clear();visitor.clear();abort();
+    foreach(QNetworkReply *r,apiNet.findChildren<QNetworkReply*>())if(r->isRunning())r->abort();
     prefs->remove("sealed");prefs->sync();message.clear();emit changed();
 }
 void Account::error(QString s){abort();message=s;emit status();}
@@ -72,7 +73,7 @@ bool Account::authorize(QNetworkRequest &r)const{
        r.url().port()!=-1||!r.url().userInfo().isEmpty())return false;
     r.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
     r.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
-    r.setRawHeader("Cookie","SESSDATA="+session+(valid(csrf)?"; bili_jct="+csrf:QByteArray()));
+    r.setRawHeader("Cookie","SESSDATA="+session+(valid(csrf)?"; bili_jct="+csrf:QByteArray())+(valid(visitor)?"; buvid3="+visitor:QByteArray()));
     return true;
 }
 void Account::read(Step s){
@@ -145,4 +146,29 @@ QString Account::recommended(int n)const{
     QString q=QString("fresh_idx=%1&fresh_type=4&ps=10&wts=%2").arg(n).arg(now());
     return "web-interface/wbi/index/top/feed/rcmd?"+q+"&w_rid="+
         QString::fromLatin1(QCryptographicHash::hash((q+mix).toUtf8(),QCryptographicHash::Md5).toHex());
+}
+
+QNetworkReply *Account::submit(const QString &path,const QByteArray &form,const QString &aid,bool spend){
+    if(!QRegExp("[a-z0-9/-]+").exactMatch(path)||!QRegExp("[a-fA-F0-9]{32}").exactMatch(QString::fromLatin1(csrf)))return 0;
+    if(spend&&(aid.toLongLong()<1||visitor.isEmpty()))return 0;
+    QNetworkRequest r=guest(QUrl("https://api.bilibili.com/x/"+path),"");
+    if(!authorize(r))return 0;
+    r.setRawHeader("Origin","https://www.bilibili.com");
+    r.setRawHeader("Referer",spend?"https://www.bilibili.com/video/av"+aid.toAscii()+"/":QByteArray("https://www.bilibili.com/"));
+    r.setRawHeader("Content-Type","application/x-www-form-urlencoded");
+    QNetworkReply *reply=apiNet.post(r,form+"&csrf="+csrf);
+    reply->setReadBufferSize(131073);
+    QTimer *alarm=new QTimer(reply);alarm->setSingleShot(true);
+    connect(alarm,SIGNAL(timeout()),this,SLOT(expireJob()));alarm->start(14000);
+    return reply;
+}
+void Account::report(const QString &aid,const QString &cid,int progress){
+    if(aid.toLongLong()<=0||cid.toLongLong()<=0||progress< -1||progress>86400)return;
+    QNetworkReply *r=submit("v2/history/report","aid="+aid.toAscii()+"&cid="+cid.toAscii()+"&progress="+QByteArray::number(progress));
+    if(r)connect(r,SIGNAL(finished()),r,SLOT(deleteLater()));
+}
+
+void Account::expireJob(){
+    QNetworkReply *r=qobject_cast<QNetworkReply*>(sender()->parent());
+    if(r&&r->isRunning())r->abort();
 }

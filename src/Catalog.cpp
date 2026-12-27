@@ -107,6 +107,9 @@ void Catalog::parseView(const QVariantMap &data){
     playUrl();
 }
 void Catalog::playUrl(){
+    if(!requestedCid.isEmpty()){
+        for(int i=0;i<pages.size();++i)if(requestedCid==pages[i].cid){part=i;break;}
+    }
     if(part<0||part>=pages.size())part=0;
     emit details();
     if(sourceAge.isValid()&&sourceAge.elapsed()<60000&&cachedCid==pages[part].cid){

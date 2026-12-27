@@ -18,7 +18,7 @@ class Catalog : public QObject {
     Q_OBJECT
 public:
     explicit Catalog(QNetworkAccessManager *manager,QObject *parent);
-    QString bv,title,owner;
+    QString bv,title,owner,requestedCid;
     QVariantMap viewData;
     QList<VideoPart> pages;
     int part;

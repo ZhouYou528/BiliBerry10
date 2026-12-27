@@ -45,6 +45,9 @@ QString Screen::sortText()const{
     const char *upload[]={"最新","播放量","收藏数"};
     return cn(mode==Uploads?upload[qBound(0,sort,2)]:video[qBound(0,sort,4)]);
 }
+static bool historyCursor(const QString &value){
+    return QRegExp("[1-9][0-9]{0,18}/[1-9][0-9]{0,18}/(archive|pgc)").exactMatch(value);
+}
 QString Screen::route()const{
     if(batch<1||batch>1000)return "";
     QString pn=QString::number(batch),ps=QString::number(shelf::Batch);
@@ -52,6 +55,22 @@ QString Screen::route()const{
     const char *video[]={"","click","pubdate","dm","stow"};
     const char *upload[]={"pubdate","click","stow"};
     switch(mode){
+    case Following:case Fans:
+        if(digits(id))return QString("relation/")+(mode==Fans?"fans":"followings")+"?vmid="+id+"&pn="+pn+"&ps=10";
+        break;
+    case Folders:if(digits(id))return "v3/fav/folder/created/list?up_mid="+id+"&pn="+pn+"&ps=10";break;
+    case Favorites:if(digits(id))return "v3/fav/resource/list?media_id="+id+"&pn="+pn+"&ps=10&order=mtime&platform=web";break;
+    case Later:return "v2/history/toview";
+    case Cloud:
+        if(batch==1)return "web-interface/history/cursor?type=archive&ps=10";
+        if(historyCursor(cursor))return "web-interface/history/cursor?type=archive&ps=10&max="+cursor.section('/',0,0)+
+            "&view_at="+cursor.section('/',1,1)+"&business="+cursor.section('/',2,2);
+        break;
+    case Posts:case Activities:
+        if(batch>1&&!digits(cursor))break;
+        if(mode==Posts&&digits(id))return "polymer/web-dynamic/v1/feed/space?host_mid="+id+"&timezone_offset=-480"+(batch>1?"&offset="+cursor:QString());
+        if(mode==Activities)return "polymer/web-dynamic/v1/feed/all?type=all&offset="+(batch>1?cursor:QString());
+        break;
     case Recommend:return "recommended";
     case Hot:return "web-interface/popular?pn="+pn+"&ps="+ps;
     case Ranking:return "web-interface/ranking/v2?rid=0&type=all";
@@ -130,7 +149,90 @@ bool Screen::parse(const QVariant &value){
     QVariantList list;
     int total=-1;
     more=false;
-    if(mode==View){
+    if(mode==Following||mode==Fans){
+        list=data.value("list").toList();
+        more=!list.isEmpty()&&batch*10<data.value("total").toInt();
+        for(int i=0;i<list.size();++i){
+            QVariantMap user=list[i].toMap();
+            user["name"]=user.value("uname");user["title"]=user.value("sign");
+            appendUser(rows,user,false);
+        }
+    }else if(mode==Folders||mode==Favorites||mode==Later||mode==Cloud){
+        list=data.value(mode==Favorites?"medias":"list").toList();
+        more=mode!=Later&&data.value("has_more").toBool();
+        if(mode==Cloud){
+            QVariantMap cur=data.value("cursor").toMap();
+            QString z=number(cur.value("max"))+"/"+number(cur.value("view_at"))+"/"+cur.value("business").toString();
+            more=!list.isEmpty()&&z!=cursor&&historyCursor(z);cursor=z;
+        }
+        for(int i=0;i<list.size()&&i<200;++i){
+            QVariantMap row=list[i].toMap();
+            if(mode==Folders){
+                QString fid=number(row.value("id"));
+                if(digits(fid))rows<<Item(Favorites,plain(row.value("title").toString()),
+                    cn("%1 个视频").arg(row.value("media_count").toInt()),fid);
+                continue;
+            }
+            QVariantMap h=row.value("history").toMap();
+            if(mode==Cloud){
+                if(h.value("business").toString()!="archive")continue;
+                row["bvid"]=h.value("bvid");row["author"]=row.value("author_name");
+            }else if(mode==Favorites){
+                if(row.value("type",2).toInt()!=2)continue;
+                row["owner"]=row.value("upper");row["bvid"]=row.value("bvid",row.value("bv_id"));
+            }
+            row["pic"]=row.value("cover",row.value("pic"));
+            Item video=videoItem(row);
+            if(video.target!=View)continue;
+            if(mode==Cloud){
+                video.extra=number(h.value("cid"));
+                video.index=qBound(0,h.value("page").toInt()-1,1023);
+                int pos=row.value("progress").toInt();
+                video.resume=pos>=5&&pos<86400?pos*1000:0;
+                video.badge=pos<0?cn("已播完"):video.resume?cn("续播 ")+duration(pos):video.badge;
+            }
+            rows<<video;
+        }
+    }else if(mode==Activities||mode==Posts){
+        list=data.value("items").toList();
+        QString z=data.value("offset").toString();
+        more=data.value("has_more").toBool()&&digits(z)&&cursor!=z;
+        cursor=z;
+        for(int i=0;i<list.size()&&i<50;++i){
+            QVariantMap row=list[i].toMap();
+            QString key=row.value("id_str").toString();
+            if(!digits(key)||!row.value("visible",true).toBool())continue;
+            QVariantMap modules=row.value("modules").toMap();
+            QString name=plain(modules.value("module_author").toMap().value("name").toString());
+            QString body;
+            QVariantMap av;
+            QStringList images;
+            for(int k=0;k<2;++k){
+                QVariantMap content=modules.value("module_dynamic").toMap();
+                QString t=plain(content.value("desc").toMap().value("text").toString(),4096);
+                if(!t.isEmpty())body+=(k?cn("\n转发 · "):QString())+t;
+                QVariantMap major=content.value("major").toMap();
+                if(av.isEmpty())av=major.value("archive").toMap();
+                QVariantList pics=major.value("draw").toMap().value("items").toList();
+                for(int j=0;j<pics.size()&&images.size()<9;++j){
+                    QString img=picture(pics[j].toMap().value("src").toString());
+                    if(!img.isEmpty())images<<img;
+                }
+                if(!row.value("orig").toMap().value("visible",true).toBool())break;
+                modules=row.value("orig").toMap().value("modules").toMap();
+            }
+            QString bv=av.value("bvid").toString();
+            QString title=plain(av.value("title").toString());
+            if(validBV(bv)&&title.isEmpty())title=bv;
+            if(title.isEmpty()&&body.isEmpty()&&images.isEmpty())continue;
+            Item post(validBV(bv)?View:Description,title.isEmpty()?name:title,
+                validBV(bv)?name+"  "+body:body,validBV(bv)?bv:key,key);
+            post.picture=picture(av.value("cover").toString());
+            if(post.picture.isEmpty())post.picture=images.value(0);
+            post.images=images;rows<<post;
+        }
+    }else if(mode==View){
+
         hero=videoItem(data);
         if(hero.id!=id||hero.target!=View)return false;
         QVariantMap owner=data.value("owner").toMap();
@@ -173,6 +275,7 @@ bool Screen::parse(const QVariant &value){
         hero=Item(Profile,plain(card.value("name").toString()),cn("%1 粉丝    %2 投稿").arg(count(data.value("follower"))).arg(count(data.value("archive_count"))),id);
         hero.picture=picture(card.value("face").toString(),true);
         body=plain(card.value("sign").toString(),1024);
+        rows.append(Item(Posts,cn("个人动态"),hero.title,id));
         rows.append(Item(Uploads,cn("视频投稿"),hero.title,id));
         rows.append(Item(Library,cn("合集与列表"),"UID "+id,id));
         if(!body.isEmpty())rows.append(Item(Description,cn("个人签名"),body));
@@ -253,6 +356,6 @@ void Screen::append(const Screen &next){
         if(keys.contains(key))continue;
         items.append(item);keys.insert(key);
     }
-    batch=next.batch;more=next.more&&before<items.size();
+    cursor=next.cursor;batch=next.batch;more=next.more&&before<items.size();
 }
 }

@@ -114,6 +114,9 @@ Browser::Browser(QSettings *settings,float density,QObject *parent,Account *shar
     }
     qr=0;
     if(!embedded){
+        for(int i=0;i<3;++i){
+            nav[i]=box(root,Nav+i,card);navText[i]=label(nav[i],white,true,1);nav[i]->setVisible(false);
+        }
         qr=new bb::cascades::multimedia::QrCodeView;
         add(root,qr);qr->setVisible(false);
         connect(account,SIGNAL(changed()),this,SLOT(identity()));
@@ -174,7 +177,7 @@ void Browser::send(){
         QUrl::fromEncoded("https://api.bilibili.com/x/"+route.toAscii(),QUrl::StrictMode);
     QNetworkRequest r=guest(url,"");
     r.setRawHeader("Referer","https://www.bilibili.com/");
-    if(pending.mode==Recommend&&!account->authorize(r)){error(cn("请先登录"));return;}
+    if(pending.privatePage()&&!account->authorize(r)){error(cn("请先登录"));return;}
     r.setRawHeader("Accept-Encoding","gzip");
     request=network.get(r);
     request->setReadBufferSize(visitor?8192:2097153);
@@ -342,7 +345,18 @@ void Browser::render(){
     restoring=true;pulling=false;topRow=-1;
     if(qr){qr->setVisible(false);viewport->setVisible(true);}
     bool searching=page.mode==Search;
-    grid.arrange(w,h,style,page.simple(),page.feature(),searching,embedded);
+    bool dock=!embedded&&account->logged()&&!searching;
+    int bar=dock?qMin(h/9,w/10):0;
+    grid.arrange(w,h-bar,style,page.simple(),page.feature(),searching,embedded);
+    if(!embedded)for(int i=0;i<3;++i){
+        nav[i]->setVisible(dock);if(!dock)continue;
+        put(nav[i],Box(i*w/3,h-bar,w/3,bar));
+        navText[i]->setText(cn(i==0?"首页":i==1?"动态":"我的"));
+        text(navText[i],Box(0,0,w/3,bar),qMin(grid.u,bar/2));
+        bool active=i==0?(page.mode==Hot||page.mode==Recommend):i==1?page.mode==Activities:page.mode==Mine;
+        navText[i]->textStyle()->setColor(Color::fromARGB(active?rose:muted));
+        nav[i]->setBackground(Color::fromARGB(active?selected:card));
+    }
     int u=grid.u;
     QStringList tabs;
     int current=-1;
@@ -472,7 +486,7 @@ void Browser::touch(TouchEvent *e){
 void Browser::checkTail(){
     if(!active||restoring||failed||request||!page.more||!grid.nearEnd(page.scroll,page.items.size()))return;
     Screen next(page.mode,page.title,page.id,page.extra);
-    next.sort=page.sort;next.batch=page.batch+1;
+    next.sort=page.sort;next.batch=page.batch+1;next.cursor=page.cursor;
     fetch(next);
 }
 void Browser::highlight(){
@@ -546,7 +560,13 @@ void Browser::open(const Item &item){
     case Play:emit play(choice.id,choice.index);return;
     case Word:input->setText(choice.id);search(false);return;
     case Nothing:return;
-    case View:emit play(choice.id,-1);return;
+    case View:
+        if(page.mode==Cloud)emit cloudVideo(choice.id,choice.extra,choice.index,choice.resume);
+        else emit play(choice.id,-1);
+        return;
+    case Posts:
+        if(!account->logged()){message=cn("请先在首页登录");repaintBar();return;}
+        show(Screen(Posts,choice.title,choice.id));return;
     case Profile:show(Screen(Profile,cn("UP 主空间"),choice.id));return;
     case Thread:{
         Screen replies(Thread,cn("楼中楼"),choice.id,choice.extra);
@@ -669,6 +689,18 @@ void Browser::tab(int i){
 void Browser::choose(int action){
     if(!active||!w||clearing)return;
     if(action==Back){goBack();return;}
+    if(action>=Nav&&action<Nav+3){
+        if(action==Nav+2)mine();
+        else{
+            Mode target=action==Nav?Recommend:Activities;
+            if(page.mode==target){viewport->scrollToPoint(0,0,ScrollAnimation::Smooth);return;}
+            if(page.mode==Recommend||page.mode==Activities)savedTabs[100+page.mode]=page;
+            Screen dest=savedTabs.take(100+target);
+            if(dest.title.isEmpty())dest=Screen(target,cn(target==Recommend?"个性化推荐":"关注动态"));
+            show(dest);
+        }
+        return;
+    }
     if(page.mode==Mine&&!account->qr.isEmpty()){account->abort();mine();return;}
     if(action==Find){if(page.mode==Search)focus();else show(Screen(Search,cn("搜索")));return;}
     if(action==Resume){mine();return;}
@@ -718,6 +750,10 @@ void Browser::key(KeyEvent *e){
     else if(k=="m")more();
     else if(k=="y")recent();
     else if(k=="i")mine();
+    else if(k=="d"&&account->logged())show(Screen(Activities,cn("关注动态")));
+    else if(k=="f"&&account->logged())show(Screen(Folders,cn("我的收藏"),account->mid));
+    else if(k=="o"&&account->logged())show(Screen(Later,cn("稍后再看")));
+    else if(k=="w"&&!page.items.isEmpty())open(Item(Description,page.items[page.pick].title,page.items[page.pick].sub));
     else if(k=="h")choose(Home);
     else if(k=="j"||code==KEYCODE_DOWN)move(grid.cols);
     else if(k=="k"||code==KEYCODE_UP)move(-grid.cols);
@@ -791,7 +827,7 @@ void Browser::record(const QVariantMap &data,int index,int ms){
     rows.prepend(row);prefs->setValue("recent",rows.mid(0,50));
 }
 void Browser::recent(){
-    if(account->logged()){mine();return;}
+    if(account->logged()){show(Screen(Cloud,cn("云端历史")));return;}
     Screen list(Recent,cn("本机观看历史"));
     QVariantList rows=prefs->value("recent").toList();
     for(int i=0;i<rows.size();++i){
@@ -862,11 +898,15 @@ void Browser::logoutDone(){
     if(p->result()==SystemUiResult::ConfirmButtonSelection)account->forget();
 }
 void Browser::mine(){
+    if(page.mode==Recommend||page.mode==Activities)savedTabs[100+page.mode]=page;
     Screen list(Mine,cn("我的"));
     if(account->logged()){
         QVariantMap d=account->profile;
         list.hero=Item(Nothing,d.value("uname").toString(),cn("UID %1    LV%2    硬币 %3").arg(account->mid)
             .arg(d.value("level_info").toMap().value("current_level").toInt()).arg(d.value("money").toString()));
+        list.items<<Item(Activities,cn("关注动态"))<<Item(Cloud,cn("云端历史"))<<Item(Folders,cn("我的收藏"),"",account->mid)
+            <<Item(Later,cn("稍后再看"))<<Item(Following,cn("我的关注"),"",account->mid)<<Item(Fans,cn("我的粉丝"),"",account->mid)
+            <<Item(Uploads,cn("我的投稿"),"",account->mid)<<Item(Posts,cn("我的动态"),"",account->mid);
         list.hero.picture=picture(d.value("face").toString(),true);
         list.items<<Item(Recommend,cn("个性化推荐"))<<Item(Profile,cn("我的空间"),"",account->mid);
     }else{

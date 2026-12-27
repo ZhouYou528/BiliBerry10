@@ -48,6 +48,7 @@ private slots:
     void prepareInstall();
     void playFromBrowser(QString id,int part);
     void browse();
+    void fromCloud(QString id,QString cid,int part,int ms);
     void checkUpdate();
     void menuDone();
     void chrome();
@@ -107,6 +108,9 @@ private:
     void prompt(bool parts);
     void load(bool offline,const QString &id,int page,bool resume);
     void jump(int target);
+    QElapsedTimer synced;
+    int cloudPosition;
+    void syncProgress(bool force);
     void toggleCaption();
     void renderSubtitle();
     void styles();

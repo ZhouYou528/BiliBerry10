@@ -49,6 +49,22 @@ int main(int argc,char **argv){
         assert(track.at(499).isEmpty()&&track.at(500)=="hello"&&track.at(1799)=="hello"&&track.at(1800).isEmpty());
         assert(track.at(700)=="hello");
         puts("PASS caption host, language priority, time boundaries and reverse seek");
+        Screen history(Cloud);history.batch=2;history.cursor="1&x=2/1/archive";assert(history.route().isEmpty());
+        history.cursor="12/34/archive";assert(history.route().contains("&view_at=34"));
+        history.batch=1;history.cursor.clear();
+        QVariantMap item,meta,cur,result;
+        meta["business"]=QString("archive");meta["cid"]=300;meta["page"]=2;meta["bvid"]=QString("BV1b7411N7P2");
+        item["title"]=QString("part two");item["history"]=meta;item["progress"]=25;
+        cur["max"]=100;cur["view_at"]=10;cur["business"]=QString("archive");
+        result["cursor"]=cur;result["list"]=QVariantList()<<item;
+        assert(history.parse(result)&&history.more&&history.items.size()==1);
+        assert(history.items[0].index==1&&history.items[0].extra=="300"&&history.items[0].resume==25000);
+        Screen posts(Activities);QVariantMap original,mods,major,dynamic,act;
+        major["archive"]=meta;dynamic["major"]=major;mods["module_dynamic"]=dynamic;
+        original["modules"]=mods;act["orig"]=original;act["id_str"]=QString("1234");
+        result["items"]=QVariantList()<<act;
+        assert(posts.parse(result)&&posts.items.size()==1&&posts.items[0].target==View);
+        puts("PASS history cursor, CID resume and reposted video");
         Screen feed(Hot);
         for(int batch=2;batch<=101;++batch){
             Screen next(Hot);next.batch=batch;next.more=true;

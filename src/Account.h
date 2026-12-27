@@ -16,6 +16,9 @@ public:
     void abort();
     bool authorize(QNetworkRequest &r)const;
     QString recommended(int batch)const;
+    void report(const QString &aid,const QString &cid,int progress);
+    QNetworkReply *submit(const QString &path,const QByteArray &form,const QString &aid=QString(),bool spend=false);
+    QNetworkAccessManager *api(){return &apiNet;}
 signals:
     void changed();
     void status();
@@ -23,13 +26,15 @@ private slots:
     void finished();
     void poll();
     void timeout();
+    void expireJob();
     void entered();
     void limit();
 private:
     enum Step { Generate, Poll, Verify };
     Step step;
     QSettings *prefs;
-    QNetworkAccessManager net;
+    QNetworkAccessManager net,apiNet;
+    QByteArray visitor;
     QNetworkReply *job;
     QTimer retry,guard;
     QElapsedTimer issued;

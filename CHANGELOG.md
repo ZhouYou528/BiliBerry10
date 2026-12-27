@@ -1,5 +1,17 @@
 # BiliBerry 10 测试记录
 
+## 0.5.1.1 · 动态与云端记录 · 原生开发测试版
+
+[下载 0.5.1.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.5.1.1/BiliBerry10-0.5.1.1.bar) · 346,762 字节
+
+SHA-256 `7451404794706d275130e2a454faa51856b8a68f8019ead0c7621b1ff61bad56`
+
+相较于 0.5.0.1 测试版
+
+- 增加登录后的底部导航和个人内容列表，动态支持文字及转发视频。
+- 增加历史游标、按 CID 续播和进度上报。访客与账号记录分开。
+- 用模拟数据检查转发、云历史和续播，跨设备同步未实测。
+
 ## 0.5.0.1 · 扫码登录与推荐 · 原生开发测试版
 
 [下载 0.5.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.5.0.1/BiliBerry10-0.5.0.1.bar) · 336,394 字节

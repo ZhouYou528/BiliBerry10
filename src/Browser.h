@@ -36,6 +36,7 @@ public:
 signals:
     void play(QString id,int index);
     void update();
+    void cloudVideo(QString id,QString cid,int index,int ms);
 private slots:
     void tap();
     void loginState();
@@ -64,7 +65,7 @@ private slots:
     void status(QString value);
 private:
     enum Button { Back, Find, Resume, Upgrade, Tab0, Tab1, Tab2, Tab3,
-                  Cell, Banner=Cell+shelf::MaxCells, Home, Style, Reload };
+                  Cell, Banner=Cell+shelf::MaxCells, Home, Style, Reload, Nav };
     struct Tile {
         bb::cascades::Container *box,*mark;
         bb::cascades::Label *name,*sub,*badge;
@@ -74,6 +75,8 @@ private:
     };
     bb::cascades::Container *buttons[Cell],*underline;
     bb::cascades::Label *names[Cell],*caption,*counter;
+    bb::cascades::Container *nav[3];
+    bb::cascades::Label *navText[3];
     bb::cascades::TextField *input;
     Tile tiles[shelf::MaxCells+1];
     bb::cascades::ScrollView *viewport;

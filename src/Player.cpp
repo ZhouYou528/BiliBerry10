@@ -91,10 +91,12 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     scene->setLayout(new AbsoluteLayout);
     scene->setBackground(Color::fromARGB(bg));
     attach(scene,root);root->setVisible(false);
+    cloudPosition=-1;
     account=new Account(&prefs,this);
     browser=new Browser(&prefs,dpi,this,account);
     attach(scene,browser->root);
     connect(browser,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
+    connect(browser,SIGNAL(cloudVideo(QString,QString,int,int)),this,SLOT(fromCloud(QString,QString,int,int)));
     connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
@@ -196,10 +198,11 @@ void Player::focus(){if(!browsing)root->requestFocus();}
 void Player::checkUpdate(){updater.check();}
 void Player::browse(){
     if(browsing||dialog)return;
+    cloudPosition=-1;catalog.requestedCid.clear();
     if(full){fullscreen();return;}
     subtitles=false;subtitle.clear();
     info->suspend();info->root->setVisible(false);
-    listen=false;save();++generation;phase=Idle;position=duration=0;preview=-1;
+    syncProgress(true);listen=false;save();++generation;phase=Idle;position=duration=0;preview=-1;
     hideComment();video->setVisible(false);
     catalog.cancel();stream.close();emit stop();
     browsing=true;root->setVisible(false);browser->root->setVisible(true);
@@ -395,6 +398,20 @@ void Player::controls(){
     }
     progress();renderComments();watch();chrome();
 }
+void Player::fromCloud(QString id,QString cid,int part,int ms){
+    if(!browsing||!account->logged())return;
+    cloudPosition=ms;catalog.requestedCid=cid;
+    playFromBrowser(id,part);
+}
+void Player::syncProgress(bool force){
+    if(local||browsing||!account->logged()||firstFrame<0||position<1||catalog.bv!=bv||
+       index<0||index>=catalog.pages.size()||phase==Idle||phase==Failed)return;
+    if(!force&&(buffering||!synced.isValid()||synced.elapsed()<30000))return;
+    if(synced.isValid()&&synced.elapsed()<800&&phase!=Finished)return;
+    account->report(QString::number(catalog.viewData.value("aid").toLongLong()),catalog.pages[index].cid,
+        phase==Finished?-1:position/1000);
+    synced.start();
+}
 void Player::save(){
     prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
     if(!browsing&&!local&&!account->logged()&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
@@ -406,7 +423,9 @@ void Player::save(){
     prefs.sync();
 }
 void Player::load(bool offline,const QString &id,int page,bool resume){
-    save();
+    syncProgress(true);save();
+    if(cloudPosition<0)catalog.requestedCid.clear();
+    synced.start();
     ++generation;
     stream.close();catalog.cancel();emit stop();
     subtitles=false;subtitle.clear();
@@ -437,7 +456,10 @@ void Player::details(){
     index=catalog.part;
     const VideoPart &p=catalog.pages[index];
     dimensions=p.dimensions;duration=p.duration;
-    if(entry(bv).value("cid",prefs.value("cid")).toString()!=p.cid)pendingResume=0;
+    if(cloudPosition>=0){
+        pendingResume=catalog.requestedCid==p.cid?cloudPosition:0;
+        cloudPosition=-1;catalog.requestedCid.clear();
+    }else if(entry(bv).value("cid",prefs.value("cid")).toString()!=p.cid)pendingResume=0;
     info->deferPhotos(true);
     info->bindVideo(catalog.viewData,index);
     info->root->setVisible(!full);
@@ -472,6 +494,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
         if(firstFrame<0&&ms>0)firstFrame=int(launch.elapsed());
     }
     if(phase==Playing||phase==Paused){
+        syncProgress(before!=Paused&&phase==Paused);
         info->deferPhotos(waiting||firstFrame<0);
         if(!local&&dm&&firstFrame>=0)catalog.sync(position);
         if(phase!=before){controls();if(phase==Paused)save();}
@@ -479,6 +502,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     }
 }
 void Player::fail(QString text){
+    cloudPosition=-1;catalog.requestedCid.clear();
     save();
     if(!local)catalog.invalidateSource();
     ++generation;catalog.cancel();stream.close();emit stop();
@@ -503,7 +527,7 @@ void Player::completed(int id){
         QString next=info->nextInSet(bv);
         if(!next.isEmpty()&&next!=bv){load(false,next,0,false);return;}
     }
-    save();++generation;stream.close();catalog.cancel();emit stop();controls();
+    syncProgress(true);save();++generation;stream.close();catalog.cancel();emit stop();controls();
 }
 void Player::tell(QString value){
     transient.start();status->setText(value);

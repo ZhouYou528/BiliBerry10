@@ -37,6 +37,8 @@ private:
     QVariantMap pending;
     QSet<QString> queue;
     int active,sheet,chosen,offset;
+    QList<QUrl> backup;
+    void retry();
     bool blocked,checked,dialog;
     QString location(bool sd)const;
     QString path(QVariantMap item)const;

@@ -33,8 +33,14 @@ int main(int argc,char **argv){
         assert(choices::tabs("557912")=="5791"&&choices::tabs("a")=="1234");
         assert(choices::assign("fal",0,'l')=="laf"&&choices::assign("fal",0,'m')=="fal");
         assert(!choices::due(1199999,20)&&choices::due(1200000,20)&&!choices::due(3600000,0));
-        puts("PASS settings tabs, key swaps, breaks");
+        QString defaultKeys=choices::defaults();
+        assert(choices::valid(defaultKeys)&&!choices::valid(QString(21,'j')));
+        for(int ch='a';ch<='z';++ch)for(int j=0;j<defaultKeys.size();++j)
+            assert(choices::valid(choices::assign(defaultKeys,j,QChar(ch))));
+        puts("PASS settings tabs, 546 key assignments and breaks");
         Screen discussion(Responses,"","123");discussion.category=17;assert(discussion.route().contains("type=17&"));
+        Screen laterThread(Responses,"","123");laterThread.batch=2;laterThread.items<<Item(Description,"","","123","123");
+        discussion.append(laterThread);assert(discussion.items.isEmpty());
         discussion.category=4;assert(discussion.route().isEmpty());
         QString term=QString::fromUtf8("黑莓 &?#");
         assert(Screen(Videos,"",term).route().endsWith("%E9%BB%91%E8%8E%93%20%26%3F%23"));

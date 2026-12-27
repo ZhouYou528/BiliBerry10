@@ -124,6 +124,8 @@ Browser::Browser(QSettings *settings,float density,QObject *parent,Account *shar
         connect(account,SIGNAL(changed()),this,SLOT(identity()));
         connect(account,SIGNAL(status()),this,SLOT(loginState()));
     }
+    noticeTimer.setSingleShot(true);
+    connect(&noticeTimer,SIGNAL(timeout()),this,SLOT(dismissNotice()));
     theme();
     words=settings->value("queries").toStringList().mid(0,10);
     page=Screen(Hot,cn("热门视频"));
@@ -132,7 +134,7 @@ Browser::Browser(QSettings *settings,float density,QObject *parent,Account *shar
     QTimer::singleShot(0,this,SLOT(begin()));
     QTimer::singleShot(180,this,SLOT(focus()));
 }
-Browser::~Browser(){suspend();}
+Browser::~Browser(){active=false;release();clearPhotos();}
 void Browser::begin(){
     if(!active||started)return;
     started=true;focus();fetch(page);
@@ -152,10 +154,18 @@ void Browser::resize(int width,int height){
 }
 void Browser::suspend(){
     active=false;restoring=false;release();clearPhotos();
+    if(embedded){
+        history.clear();videoPage=Screen();page=Screen();pending=Screen();aid.clear();failed=false;
+        photos.clear();
+    }else if(page.mode==Mine&&!account->logged()){
+        account->abort();qr->setData("");qr->setVisible(false);
+    }
+    for(int i=0;i<=shelf::MaxCells;++i){tiles[i].art->resetImage();tiles[i].source.clear();tiles[i].index=-1;}
 }
 void Browser::resume(){
     active=true;
     if(page.mode==Recent){recent();return;}
+    if(page.mode==Mine){mine();return;}
     if(!started){begin();return;}
     render();focus();
     if(page.items.isEmpty()&&!page.route().isEmpty()&&!failed)fetch(page);
@@ -513,7 +523,12 @@ void Browser::highlight(){
     }
     repaintBar();
 }
-void Browser::status(QString value){updateText=value;if(active)repaintBar();}
+void Browser::status(QString value){noticeTimer.stop();updateText=value;if(active)repaintBar();}
+void Browser::notice(QString value){
+    if(!active)return;
+    if(updateText.isEmpty()||noticeTimer.isActive()){status(value);noticeTimer.start(3500);}
+}
+void Browser::dismissNotice(){status("");}
 void Browser::repaintBar(){
     if(!w||!active)return;
     bool moreRequest=request&&pending.batch>page.batch;
@@ -537,7 +552,7 @@ void Browser::move(int dir){
     highlight();checkTail();
 }
 void Browser::control(int code){if(!active)return;
-    if(!code){if(!page.items.isEmpty())open(page.items[page.pick]);}
+    if(!code){if(page.pick>=0&&page.pick<page.items.size())open(page.items[page.pick]);}
     else move(code);}
 void Browser::show(const Screen &next,bool remember){
     if(page.mode==Mine&&next.mode!=Mine&&!account->logged())account->abort();
@@ -768,6 +783,7 @@ void Browser::key(KeyEvent *e){
     else if(k=="s")choose(Find);
     else if(k=="g")emit play("",-1);
     else if(k=="t")emit play("",-2);
+    else if(k=="z")emit options();
     else if(k=="u")emit update();
     else if(k=="m")more();
     else if(k=="y")recent();
@@ -775,6 +791,7 @@ void Browser::key(KeyEvent *e){
     else if(k=="d"&&account->logged())show(Screen(Activities,cn("关注动态")));
     else if(k=="f"&&account->logged())show(Screen(Folders,cn("我的收藏"),account->mid));
     else if(k=="o"&&account->logged())show(Screen(Later,cn("稍后再看")));
+    else if(k=="w"&&!page.items.isEmpty()&&(page.mode==Activities||page.mode==Posts||page.mode==Thread||page.mode==Responses))context(page.items.value(page.pick));
     else if(k=="w"&&!page.items.isEmpty())open(Item(Description,page.items[page.pick].title,page.items[page.pick].sub));
     else if(k=="h")choose(Home);
     else if(k=="j"||code==KEYCODE_DOWN)move(grid.cols);
@@ -783,7 +800,7 @@ void Browser::key(KeyEvent *e){
     else if(k=="n"||code==KEYCODE_RIGHT)move(1);
     else if(k=="r")choose(Reload);
     else if(k=="l"&&!page.simple())choose(Style);
-    else if(k==" "||code==32){emit play("",0);}
+    else if(k==" "||code==32){if(account->logged())recent();else emit play("",0);}
     else if(code==KEYCODE_RETURN||code==KEYCODE_KP_ENTER||k=="\r"||k=="\n"){
         if(!page.items.isEmpty()){
             if(grid.cell(page.pick).bottom()<=page.scroll||grid.cell(page.pick).y>=page.scroll+grid.area.h)
@@ -798,7 +815,7 @@ void Browser::more(){
     clearing=true;
     SystemListDialog *p=new SystemListDialog(this);
     p->setTitle(cn("更多")+"    ·    " APP_VERSION);
-    p->appendItem(cn("继续上次播放"));
+    p->appendItem(cn(account->logged()?"观看历史":"继续上次播放"));
     p->appendItem(cn("切换列表 / 双列 / 三列 / 紧凑"),!page.simple());
     p->appendItem(cn("刷新"));
     p->appendItem(cn("输入 BV 号或视频链接"));
@@ -820,7 +837,7 @@ void Browser::menuDone(){
     clearing=false;p->deleteLater();focus();
     if(!active||p->result()!=SystemUiResult::ConfirmButtonSelection)return;
     switch(p->selectedIndices().value(0,-1)){
-    case 0:emit play("",0);break;
+    case 0:if(account->logged())recent();else emit play("",0);break;
     case 1:choose(Style);break;
     case 2:choose(Reload);break;
     case 3:emit play("",-1);break;
@@ -884,6 +901,7 @@ void Browser::bindVideo(const QVariantMap &data,int part){
 void Browser::panel(int i){
     if(!active||!embedded||videoPage.id.isEmpty())return;
     history.clear();
+    if(i==1&&page.mode==Responses&&page.id==aid&&!failed){viewport->scrollToPoint(0,0,ScrollAnimation::Smooth);return;}
     if(i==1)show(Screen(Responses,cn("评论"),aid),false);
     else if(i==2)show(Screen(Related,cn("相关推荐"),videoPage.id),false);
     else if(i==3){
@@ -913,6 +931,8 @@ void Browser::refreshList(){choose(Reload);}
 
 void Browser::identity(){
     release();clearPhotos();photos.clear();history.clear();savedTabs.clear();
+    pending=Screen();focused=Item();message.clear();failed=false;status("");
+    if(qr){qr->setData("");qr->setVisible(false);}
     page=Screen(Hot,cn("热门视频"));
     if(active&&account->logged()){
         const int ids[]={5,6,1,7,8,9};show(homePage(ids[qBound(0,prefs->value("start").toInt(),5)]),false);

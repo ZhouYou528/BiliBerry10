@@ -232,7 +232,7 @@ bool Screen::parse(const QVariant &value){
             QVariantMap basic=row.value("basic").toMap();
             post.category=basic.value("comment_type").toInt();
             post.oid=basic.value("comment_id_str").toString();
-            if(!digits(post.oid))post.oid.clear();
+            if(!digits(post.oid)||(post.category!=1&&post.category!=11&&post.category!=12&&post.category!=17))post.oid.clear();
             post.images=images;rows<<post;
         }
     }else if(mode==View){
@@ -279,7 +279,11 @@ bool Screen::parse(const QVariant &value){
         hero=Item(Profile,plain(card.value("name").toString()),cn("%1 粉丝    %2 投稿").arg(count(data.value("follower"))).arg(count(data.value("archive_count"))),id);
         hero.picture=picture(card.value("face").toString(),true);
         body=plain(card.value("sign").toString(),1024);
-        rows.append(Item(FollowUser,cn("关注管理"),hero.title,id));
+        QString stats="UID "+id;
+        if(card.contains("level_info"))stats+="   LV"+QString::number(card.value("level_info").toMap().value("current_level").toInt());
+        if(card.contains("attention"))stats+=cn("   关注 ")+count(card.value("attention"));
+        if(data.contains("like_num"))stats+=cn("   获赞 ")+count(data.value("like_num"));
+        rows.append(Item(FollowUser,cn("关注管理"),stats,id));
         rows.append(Item(Posts,cn("个人动态"),hero.title,id));
         rows.append(Item(Uploads,cn("视频投稿"),hero.title,id));
         rows.append(Item(Library,cn("合集与列表"),"UID "+id,id));
@@ -358,7 +362,7 @@ bool Screen::parse(const QVariant &value){
 }
 
 void Screen::append(const Screen &next){
-    if(mode!=next.mode||id!=next.id||extra!=next.extra||sort!=next.sort||next.batch!=batch+1)return;
+    if(mode!=next.mode||category!=next.category||id!=next.id||extra!=next.extra||sort!=next.sort||next.batch!=batch+1)return;
     if(keys.isEmpty())for(int i=0;i<items.size();++i)keys.insert(items[i].id+"/"+items[i].extra);
     int before=items.size();
     for(int i=0;i<next.items.size();++i){

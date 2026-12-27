@@ -2,6 +2,7 @@
 #include "OfflinePolicy.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QUuid>
 #include <QRegExp>
 #include <sys/statvfs.h>
 #include <bb/system/SystemListDialog>
@@ -39,7 +40,9 @@ QString Downloads::location(bool sd)const{
 QString Downloads::path(QVariantMap item)const{
     QString dir=location(item.value("sd").toBool()),id=key(item);
     if(dir.isEmpty()||!QRegExp("BV[a-zA-Z0-9]{10}-[1-9][0-9]{0,18}").exactMatch(id))return "";
-    QString f=dir+"/"+id+".mp4";
+    QString token=item.value("token").toString();
+    if(!token.isEmpty()&&!QRegExp("[0-9a-fA-F-]{36}").exactMatch(token))return "";
+    QString f=dir+"/"+id+(token.isEmpty()?QString():"-"+token)+".mp4";
     if(QFileInfo(f).isSymLink()||QFileInfo(f+".part").isSymLink())return "";
     return f;
 }
@@ -69,7 +72,7 @@ void Downloads::ask(QString title,QString text){
 void Downloads::add(const Catalog &v){
     if(dialog)return;
     if(!permitted(v)){emit notify(cn("该分 P 未开放下载"));return;}
-    pending.clear();
+    pending.clear();pending["token"]=QUuid::createUuid().toString().mid(1,36);
     pending["bv"]=v.bv;pending["part"]=v.part;pending["cid"]=v.pages[v.part].cid;
     pending["title"]=v.title+QString(" P%1").arg(v.part+1);
     for(int i=0;i<rows.size();++i)if(key(rows[i].toMap())==key(pending)){emit notify(cn("已在离线列表"));return;}
@@ -138,7 +141,7 @@ void Downloads::confirmed(){
 }
 void Downloads::hold(bool yes){blocked=yes;if(yes)stop();else pump();}
 void Downloads::stop(){
-    timer.stop();catalog.cancel();file.close();active=-1;
+    timer.stop();catalog.cancel();file.close();backup.clear();active=-1;
     if(job){job->disconnect(this);job->abort();job->deleteLater();job=0;}
 }
 void Downloads::pump(){
@@ -159,7 +162,16 @@ void Downloads::source(QList<QUrl> urls,int bytes,int ms){
     if(active<0)return;
     QVariantMap m=rows[active].toMap();QString f=path(m);
     if(!permitted(catalog)||catalog.pages[catalog.part].cid!=m.value("cid").toString()){failed(cn("下载权限或分 P 已变化"));return;}
-    if(f.isEmpty()||QFile::exists(f)){failed(cn("检查存储或同名文件"));return;}
+    if(f.isEmpty()){failed(cn("检查存储或同名文件"));return;}
+    if(QFile::exists(f)){
+        // Recover a completed rename if the process exited before the index was saved.
+        QFile prior(f);
+        if(!m.value("token").toString().isEmpty()&&m.value("bytes").toInt()==bytes&&
+            prior.open(QIODevice::ReadOnly)&&prior.size()==bytes&&prior.peek(12).mid(4,4)=="ftyp"){
+            m["done"]=true;rows[active]=m;queue.remove(key(m));stop();save();QTimer::singleShot(0,this,SLOT(pump()));
+        }else failed(cn("同名文件，未覆盖"));
+        return;
+    }
     file.setFileName(f+".part");
     if(!file.open(QIODevice::ReadWrite)){failed(cn("无法写入"));return;}
     offset=int(file.size());
@@ -169,21 +181,33 @@ void Downloads::source(QList<QUrl> urls,int bytes,int ms){
     if(!offline::space(used(),qint64(limit())*1048576,space(QFileInfo(f).absolutePath()),bytes-offset)){failed(cn("空间或额度不足"));return;}
     if(!file.seek(offset)){failed(cn("定位失败"));return;}
     m["part"]=catalog.part;m["bytes"]=bytes;m["duration"]=ms;m.remove("error");rows[active]=m;save();
-    QNetworkRequest r=guest(urls.first(),catalog.bv);
+    backup=urls;QNetworkRequest r=guest(backup.takeFirst(),catalog.bv);
     r.setRawHeader("Range","bytes="+QByteArray::number(offset)+"-");
     if(offset)r.setRawHeader("If-Range",m.value("etag").toByteArray());
     checked=false;job=net.get(r);job->setReadBufferSize(131072);
     connect(job,SIGNAL(readyRead()),this,SLOT(drain()));connect(job,SIGNAL(finished()),this,SLOT(finish()));timer.start(20000);
 }
-void Downloads::expire(){failed(cn("下载超时"));}
+void Downloads::retry(){
+    if(!job||active<0)return;
+    if(backup.isEmpty()){failed(cn("网络中断，可手动继续"));return;}
+    timer.stop();job->disconnect(this);job->abort();job->deleteLater();job=0;
+    file.close();
+    QVariantMap m=rows[active].toMap();
+    source(backup,m.value("bytes").toInt(),m.value("duration").toInt());
+}
+void Downloads::expire(){retry();}
 void Downloads::drain(){
     if(!job||active<0)return;
     QVariantMap m=rows[active].toMap();int total=m.value("bytes").toInt();
     if(!checked){
         int status=job->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if(status!=200&&status!=206){retry();return;}
         QByteArray tag=job->rawHeader("ETag");
         if(!tag.startsWith('"')||!tag.endsWith('"')||tag.size()>150)tag.clear();
-        if(status==200&&offset){if(!file.resize(0)||!file.seek(0)){failed(cn("写入失败"));return;}offset=0;}
+        if(status==200&&offset){
+            if(job->hasRawHeader("Content-Length")&&job->rawHeader("Content-Length").toLongLong()!=total){failed(cn("文件大小已变化"));return;}
+            if(!file.resize(0)||!file.seek(0)){failed(cn("写入失败"));return;}offset=0;
+        }
         QByteArray span="bytes "+QByteArray::number(offset)+"-"+QByteArray::number(total-1)+"/"+QByteArray::number(total);
         if(!offline::response(status,offset,total,job->rawHeader("Content-Range").trimmed()==span)||
             (offset&&tag!=m.value("etag").toByteArray())){
@@ -197,7 +221,7 @@ void Downloads::drain(){
 }
 void Downloads::finish(){
     if(!job)return;
-    if(job->error()!=QNetworkReply::NoError){failed(cn("网络中断"));return;}
+    if(job->error()!=QNetworkReply::NoError){retry();return;}
     drain();if(!job)return;
     QVariantMap m=rows[active].toMap();
     bool ok=file.flush()&&file.size()==m.value("bytes").toInt()&&file.seek(0);

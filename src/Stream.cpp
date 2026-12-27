@@ -42,7 +42,7 @@ static bool correctSpan(QNetworkReply *r,int first,int last,int total){
            (!r->hasRawHeader("Content-Length")||r->rawHeader("Content-Length").toLongLong()==last-first+1);
 }
 QUrl Stream::open(const QString &id,const QList<QUrl> &sources,int length){
-    close();
+    close();requests=0;
     if(sources.isEmpty()||length<=0||!listener.listen(QHostAddress::LocalHost,0))return QUrl();
     bv=id;urls=sources;total=length;
     path="/"+QUuid::createUuid().toString().mid(1,36).toAscii()+".mp4";
@@ -185,7 +185,7 @@ void Transfer::attach(QNetworkReply *r){
 }
 void Transfer::retry(const QString &why){
     drop();
-    if(++tries<2){fetch();return;}
+    if(++tries<=2&&offset<=hi){fetch();return;}
     emit server->fault(why);
     finish("502 Bad Gateway");
 }

@@ -40,6 +40,8 @@ signals:
     void options();
     void diagnostics();
     void cloudVideo(QString id,QString cid,int index,int ms);
+public slots:
+    void notice(QString value);
 private slots:
     void tap();
     void loginState();
@@ -69,6 +71,7 @@ private slots:
     void focus();
     void begin();
     void status(QString value);
+    void dismissNotice();
 private:
     void context(const discover::Item &item);
     discover::Item focused;
@@ -107,7 +110,7 @@ private:
     bool visitor,active,started,failed,clearing;
     QNetworkAccessManager network;
     QNetworkReply *request;
-    QTimer timer;
+    QTimer timer,noticeTimer;
     QCache<QString,bb::cascades::Image> photos;
     QMap<QNetworkReply*,QString> downloads;
     QStringList queue;

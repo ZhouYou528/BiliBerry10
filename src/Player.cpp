@@ -103,7 +103,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     connect(browser,SIGNAL(offlineMenu()),downloads,SLOT(show()));
     connect(downloads,SIGNAL(play(QString,QString,int,int)),this,SLOT(playFile(QString,QString,int,int)));
     connect(downloads,SIGNAL(notify(QString)),this,SLOT(tell(QString)));
-    connect(downloads,SIGNAL(notify(QString)),browser,SLOT(status(QString)));
+    connect(downloads,SIGNAL(notify(QString)),browser,SLOT(notice(QString)));
     connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
@@ -165,6 +165,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
         captions[i]=label(keys[i],cn(actions[i]),i==Play?ink:i==AutoPlay?rose:fg,true,1);
         hit(keys[i],i);
     }
+    connect(account,SIGNAL(changed()),this,SLOT(accountChanged()));
     connect(browser,SIGNAL(diagnostics()),diagnostics,SLOT(show()));
     connect(diagnostics,SIGNAL(check()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(audit(int,int)),diagnostics,SLOT(otaEvent(int,int)));
@@ -173,7 +174,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     connect(options,SIGNAL(changed()),browser,SLOT(theme()));
     connect(options,SIGNAL(changed()),info,SLOT(theme()));
     connect(options,SIGNAL(changed()),this,SLOT(applyOptions()));
-    connect(options,SIGNAL(info(QString)),browser,SLOT(status(QString)));
+    connect(options,SIGNAL(info(QString)),browser,SLOT(notice(QString)));
     connect(options,SIGNAL(info(QString)),this,SLOT(tell(QString)));
     applyOptions();
     engine->moveToThread(&thread);
@@ -230,7 +231,16 @@ void Player::browse(){
     browsing=true;root->setVisible(false);browser->root->setVisible(true);
     browser->resume();downloads->hold(background);offlineFile.clear();
 }
+void Player::accountChanged(){
+    if(browsing||local||account->mid==playbackOwner)return;
+    cloudPosition=-1;catalog.requestedCid.clear();options->filters.clear();
+    info->suspend();info->root->setVisible(false);
+    if(bv==catalog.bv&&!catalog.pages.isEmpty()){
+        info->bindVideo(catalog.viewData,index);info->root->setVisible(!full);
+    }
+}
 void Player::playFile(QString file,QString id,int part,int ms){
+    if(options->resting()){browser->notice(cn("青少年模式 · 休息 5 分钟"));return;}
     if(!browsing||dialog)return;
     offlineFile=file;offlineMs=ms;browser->suspend();browsing=false;
     browser->root->setVisible(false);root->setVisible(true);focus();
@@ -238,13 +248,18 @@ void Player::playFile(QString file,QString id,int part,int ms){
 }
 void Player::playFromBrowser(QString id,int part){
     if(dialog)return;
+    if(options->resting()){
+        cloudPosition=-1;catalog.requestedCid.clear();
+        if(browsing)browser->notice(cn("青少年模式 · 休息 5 分钟"));else tell(cn("青少年模式 · 休息 5 分钟"));
+        return;
+    }
     if(browsing)browser->suspend();
     browsing=false;
     browser->root->setVisible(false);root->setVisible(true);focus();
     if(id.isEmpty()){
-        id=prefs.value("lastBV","BV1b7411N7P2").toString();
+        id=account->logged()?QString("BV1b7411N7P2"):prefs.value("lastBV","BV1b7411N7P2").toString();
         if(!wire::bv(id.toAscii().constData()))id="BV1b7411N7P2";
-        int saved=qBound(0,prefs.value("part",0).toInt(),1023);
+        int saved=account->logged()?0:qBound(0,prefs.value("part",0).toInt(),1023);
         if(part==-1){
             bv=id;index=saved;local=false;position=duration=0;pendingResume=0;
             controls();prompt(false);return;
@@ -390,8 +405,9 @@ void Player::renderComments(){
     cue->textStyle()->setColor(Color::fromARGB(color));
     shadow->textStyle()->setColor(Color::fromARGB((color&0xffffff)<0x333333?0xc0ffffff:0xc0000000));
     int pad=qMax(1,u/20),range=(plan.frame.h-2*u)*(coverage+1)/3;
+    int lanes=3+spacing;
     int top=mode==4?qMax(0,plan.frame.h-u*(subtitles?6:3)):mode==5?0:
-        qMax(0,range*((position-delta)/2000%4)/4);
+        qMax(0,range*((position-delta)/2000%lanes)/lanes);
     place(comment,Box(0,top,width,u*2));
     text(shadow,Box(pad,pad,width-pad,u*2-pad),u*9/10);
     text(cue,Box(0,0,width-pad,u*2-pad),u*9/10);
@@ -433,7 +449,7 @@ void Player::fromCloud(QString id,QString cid,int part,int ms){
     playFromBrowser(id,part);
 }
 void Player::syncProgress(bool force){
-    if(local||browsing||!account->logged()||firstFrame<0||position<1||catalog.bv!=bv||
+    if(local||browsing||playbackOwner!=account->mid||!account->logged()||firstFrame<0||position<1||catalog.bv!=bv||
        index<0||index>=catalog.pages.size()||phase==Idle||phase==Failed)return;
     if(!force&&(buffering||!synced.isValid()||synced.elapsed()<30000))return;
     if(synced.isValid()&&synced.elapsed()<800&&phase!=Finished)return;
@@ -443,7 +459,7 @@ void Player::syncProgress(bool force){
 }
 void Player::save(){
     prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
-    if(!browsing&&!local&&!account->logged()&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
+    if(!browsing&&!local&&playbackOwner.isEmpty()&&!account->logged()&&firstFrame>=0&&(phase==Finished||position>0)&&index>=0&&index<catalog.pages.size()&&catalog.bv==bv){
         prefs.setValue("lastBV",bv);
         prefs.setValue("part",index);prefs.setValue("cid",catalog.pages[index].cid);
         int ms=phase==Finished||(duration>0&&position+3000>=duration)?0:position;
@@ -452,7 +468,10 @@ void Player::save(){
     prefs.sync();
 }
 void Player::load(bool offline,const QString &id,int page,bool resume){
-    if(options->resting()){fail(cn("青少年模式 · 休息 5 分钟"));return;}
+    if(options->resting()){
+        if(!browsing){bv=id;index=page;local=offline;position=duration=0;firstFrame=-1;fail(cn("青少年模式 · 休息 5 分钟"));}
+        return;
+    }
     syncProgress(true);save();
     if(cloudPosition<0)catalog.requestedCid.clear();
     synced.start();
@@ -462,6 +481,7 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     info->suspend();info->root->setVisible(false);
     downloads->hold(true);if(!offline)offlineFile.clear();
     diagnostics->log(offline?Diagnostics::Offline:Diagnostics::Online);
+    playbackOwner=account->mid;
     local=offline;bv=id;index=page;
     position=duration=0;preview=-1;firstFrame=-1;buffering=false;
     viewMs=urlMs=-1;partLine.clear();
@@ -518,7 +538,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     Phase before=phase;
     if(state==bb::multimedia::MediaState::Started)phase=Playing;
     if(state==bb::multimedia::MediaState::Paused)phase=Paused;
-    if(phase==Playing&&before!=Playing&&background&&!listen)emit command(generation,Engine::Pause,0);
+    if(phase==Playing&&before!=Playing&&((background&&!listen)||options->resting()))emit command(generation,Engine::Pause,0);
     if(before!=Playing&&phase==Playing)fade.start(3500);
     if(before==Paused&&phase==Playing)advance.restart();
     bool changed=ms>=0&&ms<=86400000&&ms!=position;
@@ -563,6 +583,7 @@ void Player::completed(int id){
         if(!next.isEmpty()&&next!=bv){load(false,next,0,false);return;}
     }
     syncProgress(true);save();++generation;stream.close();catalog.cancel();emit stop();controls();
+    if(!local&&!full&&!background&&!dialog)info->panel(2);
 }
 void Player::tell(QString value){
     transient.start();status->setText(value);
@@ -600,7 +621,7 @@ void Player::watch(){
     QString s;
     if(phase==Idle)s=cn("M3    ·    " APP_VERSION);
     if(phase==Fetching||phase==Starting)s=cn("加载中  %1 秒").arg(launch.elapsed()/1000);
-    if(phase==Paused)s=cn("已暂停    ·    音量 %1").arg(volume);
+    if(phase==Paused)s=options->resting()?cn("青少年模式 · 休息中"):cn("已暂停    ·    音量 %1").arg(volume);
     if(phase==Playing){
         if(buffering||advance.elapsed()>3000)s=cn("缓冲中");
         else if(firstFrame>=0&&launch.elapsed()-firstFrame<4500)
@@ -820,6 +841,7 @@ void Player::readStyles(){
     density=qBound(0,prefs.value("density",1).toInt(),2);
     speedIndex=qBound(0,prefs.value("speed",1).toInt(),2);
     opacity=qBound(0,prefs.value("opacity",2).toInt(),2);
+    spacing=qBound(0,prefs.value("spacing",1).toInt(),2);
     coverage=qBound(0,prefs.value("coverage",1).toInt(),2);
     bottom=prefs.value("bottom",false).toBool();
     hideRepeats=prefs.value("unique",false).toBool();
@@ -846,6 +868,7 @@ void Player::styles(){
     p->appendItem(hideRepeats?cn("重复过滤    开"):cn("重复过滤    关"));
     p->appendItem(hideFixed?cn("隐藏固定弹幕    开"):cn("隐藏固定弹幕    关"));
     p->appendItem(cn("屏蔽词    %1 个").arg(blocked.size()));
+    p->appendItem(cn("弹幕行数    %1").arg(3+prefs.value("spacing",1).toInt()));
     p->confirmButton()->setLabel(cn("调整"));p->cancelButton()->setLabel(cn("完成"));
     p->setDismissOnSelection(true);
     connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(styleDone()));
@@ -866,6 +889,7 @@ void Player::styleDone(){
     case 7:prefs.setValue("unique",!hideRepeats);break;
     case 8:prefs.setValue("scrollOnly",!hideFixed);break;
     case 9:block();return;
+    case 10:prefs.setValue("spacing",(prefs.value("spacing",1).toInt()+1)%3);break;
     default:return;
     }
     prefs.sync();hideComment();readStyles();renderComments();

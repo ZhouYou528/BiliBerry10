@@ -38,7 +38,7 @@ QString Preferences::label(const char *s){
 }
 Preferences::Preferences(QSettings *s,Account *a,QObject *parent):QObject(parent),account(a),prefs(s),page(0),index(0),visible(false),job(0){
     keys=s->value("keys",choices::defaults()).toString();
-    if(keys.size()!=choices::defaults().size())keys=choices::defaults();
+    if(!choices::valid(keys))keys=choices::defaults();
     language=qBound(0,s->value("language").toInt(),2);
     elapsed=qBound(0,s->value("elapsed").toInt(),3600000);
     connect(a,SIGNAL(changed()),this,SLOT(clearAccount()));

@@ -29,6 +29,7 @@ private slots:
     void poll();
     void timeout();
     void expireJob();
+    void expireLogin();
     void entered();
     void limit();
 private:

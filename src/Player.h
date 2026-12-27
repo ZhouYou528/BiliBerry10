@@ -58,6 +58,7 @@ private slots:
     void menuDone();
     void chrome();
     void applyOptions();
+    void accountChanged();
     void heartbeatTick();
     void inactive();
     void foreground();
@@ -70,7 +71,7 @@ private:
     Diagnostics *diagnostics;
     Preferences *options;
     Downloads *downloads;
-    QString offlineFile;
+    QString offlineFile,playbackOwner;
     int offlineMs;
     Account *account;
     Browser *browser,*info;
@@ -130,7 +131,7 @@ private:
     void block();
     bool allowed(int ms,const Note &note)const;
     void readStyles();
-    int colorIndex,fontIndex,speedIndex,density,opacity,coverage;
+    int spacing,colorIndex,fontIndex,speedIndex,density,opacity,coverage;
     bool bottom,hideRepeats,hideFixed,subtitles;
     QStringList blocked;
     QList<int> moments;

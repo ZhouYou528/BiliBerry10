@@ -1,12 +1,12 @@
 # BiliBerry 10
 
-面向 BlackBerry 10 的非官方哔哩哔哩原生客户端。当前为 **诊断与更新测试版 0.9.0.1**，使用 C++ 和 Cascades，面向能安装未签名 ARMv7 开发 BAR 的真机。首测设备为 BlackBerry Passport。BBOS 7.1 版见 [BiliBerry](https://github.com/ZhouYou528/BiliBerry)。
+面向 BlackBerry 10 的非官方哔哩哔哩原生客户端。当前为 **1.0.0 候选测试版 1.0.0.1**，使用 C++ 和 Cascades，面向能安装未签名 ARMv7 开发 BAR 的真机。首测设备为 BlackBerry Passport。BBOS 7.1 版见 [BiliBerry](https://github.com/ZhouYou528/BiliBerry)。
 
 ## 安装与更新
 
-[手机下载 0.9.0.1 测试版 BAR](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.9.0.1/BiliBerry10-0.9.0.1.bar) · [更新清单与 SHA-256](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/latest.txt)
+[手机下载 1.0.0.1 测试版 BAR](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v1.0.0.1/BiliBerry10-1.0.0.1.bar) · [更新清单与 SHA-256](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/latest.txt)
 
-- 安装文件为 `BiliBerry10-0.9.0.1.bar`。首次安装可沿用已有的 BB10 侧载工具。已装 A 或 B 包的用户保留原应用，直接覆盖安装。旧测试包没有应用内更新入口。
+- 安装文件为 `BiliBerry10-1.0.0.1.bar`。首次安装可沿用已有的 BB10 侧载工具。已装 A 或 B 包的用户保留原应用，直接覆盖安装。早期 A、B 探针包没有应用内更新入口。
 - 如旧版在检查更新时报告 GitHub 安全连接或 TLS 握手失败，请先用上方直链下载修订包，覆盖安装后再按 **U** 验证。
 - 在支持未签名 BAR 的已 Root 设备上，可以先装 [BAR Installer 2.0](https://barinstaller.online/)，用它打开下载的 BAR，按提示安装。Root 本身不保证安装器已经就绪。
 - 在首页或播放器点「更多」→「检查更新」或按 **U**。有更高版本时核对版本号、更新说明和大小，点「下载并安装」。应用校验文件后把具体的 BAR 交给 BAR Installer 2.0，在安装器中确认。重新打开应用核对版本号。
@@ -29,7 +29,8 @@
 | S / G | 搜索 / 输入 BV 号或链接 |
 | J / K、B / N、回车 | 下 / 上、左 / 右移动，打开所选项目 |
 | H / L / R | 首页 / 切换视频列表布局 / 刷新或重试 |
-| Y / 空格 | 观看历史 / 继续上次播放或试播 |
+| Y / 空格 | 观看历史 / 访客继续上次播放或试播，已登录打开云历史 |
+| Z | 外观与播放设置 |
 | M / T / U | 更多 / 本地样片 / 检查更新 |
 | X / 退格 | 返回。搜索页请点左上角「返回」，键盘用于输入 |
 
@@ -63,7 +64,7 @@
 
 播放使用公开接口，支持可直接获取的单文件 360p H.264 MP4，大小上限 512 MiB。只返回其他画质、DASH、多文件或试看地址时无法播放。分 P 最多读取 1,024 项。评论与字幕受访客权限限制。
 
-## 方屏与长列表优化
+## 方屏与长列表
 
 Passport 在 1440 × 1440 窗口中用 1440 × 810 播放 16∶9 视频。播放时顶部按钮短暂显示后自动收起，点画面可再次显示，暂停用下方按键或空格。顶部标签可切换并恢复列表。
 
@@ -73,7 +74,7 @@ Passport 在 1440 × 1440 窗口中用 1440 × 810 播放 16∶9 视频。播放
 
 ## 动态与云端记录
 
-登录后底部提供「首页、动态、我的」。从「我的」可读关注、粉丝、投稿、动态、收藏夹、稍后再看和云端观看历史。D / F / O / Y 分别打开关注动态、收藏夹、稍后再看和历史。选中动态按 W 读文字，含视频的转发点开直接播放。打开云历史时匹配对应分 P 和 CID。实际播放后约每 30 秒尝试同步，暂停、退出和播完也会尝试。
+登录后底部提供「首页、动态、我的」。从「我的」可读关注、粉丝、投稿、动态、收藏夹、稍后再看和云端观看历史。D / F / O / Y 分别打开关注动态、收藏夹、稍后再看和历史。选中动态按 W 打开全文和配图菜单，含视频的转发点开直接播放。打开云历史时匹配对应分 P 和 CID。实际播放后约每 30 秒尝试同步，暂停、退出和播完也会尝试。
 
 ## 社区互动
 
@@ -97,6 +98,12 @@ Passport 在 1440 × 1440 窗口中用 1440 × 810 播放 16∶9 视频。播放
 
 启动约 6 秒后仍在前台浏览时尝试检查更新。公开开发包默认跟踪测试清单 latest.txt，允许手动选正式通道。正式构建（BILIBERRY_CHANNEL=stable）只读 stable.txt，激活本机管理员入口后可切换测试通道。当前没有 BB10 正式包，切换不会降级。管理员入口只管理本机显示，测试文件公开可读。
 
+## 适配范围与集中验收
+
+适用于可安装未签名开发 BAR 的 BlackBerry 10 ARMv7 真机，采用 10.3.1 SDK 构建。首测目标为 Passport Q30，其他分辨率目前只做过布局模拟。未验证未 Root 机型的安装方式。可从 0.4.0.1 直接尝试覆盖更新，无需逐版安装。请参阅 [Passport 集中验收清单](PASSPORT.md)。
+
+与 BBOS 7.1 版的操作有所区别。列表自动追加，评论在播放页内阅读，弹幕按时间采样并在不同高度显示，播放栏按按钮组合选择。在线媒体仍采用公开视频源。直播实验未合入。
+
 ## 设计与验证
 
 - 界面按应用窗口宽高重新排版。方屏和竖屏上下排布，横屏并列显示视频与内容。视频等比居中，弹幕横跨播放区。
@@ -116,6 +123,8 @@ python3 -B build.py A B M3
 python3 -B verify.py
 python3 -B tests/check.py
 ```
+
+在本项目的 macOS 工具链上，运行 `python3 -B tests/check_vault.py` 验证模拟凭据保存与读取。具有完整提交记录和本地 OTA 分支工作树时，可执行 `python3 -B tests/check_upgrade.py ../BiliBerry10-OTA ../BiliBerry10-OTA/latest.txt` 检查历史测试包对当前清单的兼容性。
 
 如需测试真实公开接口，运行 `python3 -B tools/check_guest.py BV1b7411N7P2/1`，再运行 `python3 -B tests/check.py build/BV1b7411N7P2-1.dm`。网络检查仅请求公开信息、文件头和首段弹幕，不下载完整视频。
 

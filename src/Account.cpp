@@ -17,6 +17,7 @@ static bool valid(const QByteArray &s){
 }
 static QString stem(QString path){return path.section('/',-1).section('.',0,0);}
 Account::Account(QSettings *p,QObject *parent):QObject(parent),prefs(p),job(0),expiry(0){
+    QTimer *check=new QTimer(this);connect(check,SIGNAL(timeout()),this,SLOT(expireLogin()));check->start(30000);
     retry.setSingleShot(true);guard.setSingleShot(true);
     connect(&retry,SIGNAL(timeout()),this,SLOT(poll()));
     connect(&guard,SIGNAL(timeout()),this,SLOT(timeout()));
@@ -31,6 +32,11 @@ void Account::abort(){
     if(!logged()){session.clear();csrf.clear();expiry=0;}
 }
 bool Account::logged()const{return !mid.isEmpty()&&expiry>now()&&expiry<=now()+2592000&&valid(session);}
+void Account::expireLogin(){
+    if(!mid.isEmpty()&&!logged()&&!job){
+        forget();message=cn("登录已过期，请重新扫码");emit status();
+    }
+}
 void Account::forget(){
     mid.clear();profile.clear();mix.clear();visitor.clear();abort();
     foreach(QNetworkReply *r,apiNet.findChildren<QNetworkReply*>())if(r->isRunning())r->abort();
@@ -50,6 +56,7 @@ void Account::ask(bool save){
 }
 void Account::begin(bool remember){
     if(logged())return;
+    if(!mid.isEmpty())forget();
     abort();message.clear();
     if(remember)ask(true);else read(Generate);
 }
@@ -139,6 +146,7 @@ void Account::finished(){
         if(!blob.isEmpty()){prefs->setValue("sealed",blob);prefs->sync();}
         if(blob.isEmpty()||prefs->status()!=QSettings::NoError)message=cn("保存失败，仅本次登录");
     }
+    apiNet.setCookieJar(new QNetworkCookieJar(&apiNet));
     abort();emit changed();
 }
 QString Account::recommended(int n)const{
@@ -174,6 +182,6 @@ void Account::expireJob(){
 }
 
 bool Account::setVisitor(QByteArray id){
-    if(!valid(id)||id.size()>128)return false;
+    if(!QRegExp("[A-Za-z0-9_.-]{1,128}").exactMatch(QString::fromLatin1(id)))return false;
     visitor=id;return true;
 }

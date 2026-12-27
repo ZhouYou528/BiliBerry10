@@ -8,7 +8,7 @@
 namespace discover {
 enum Mode { Hot, Zones, Region, Ranking, Trends, Search, Videos, Users, View, Related,
             Profile, Uploads, Library, Season, Series, Parts, Staff, Featured, Description,
-            Responses, Thread, Recent, Mine, Recommend, Activities, Posts, Fans, Following, Folders, Favorites, Later, Cloud, Scan, Remember, Unlock, Logout, Play, Word, Interact, FollowUser, Write, Photos, Nothing };
+            Responses, Thread, Recent, Mine, Recommend, Activities, Posts, Fans, Following, Folders, Favorites, Later, Cloud, Scan, Remember, Unlock, Logout, Play, Word, Interact, FollowUser, Write, Photos, Offline, Nothing };
 struct Item {
     Mode target;
     QString title,sub,id,extra,picture,badge;

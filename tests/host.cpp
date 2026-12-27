@@ -1,3 +1,4 @@
+#include "OfflinePolicy.h"
 #include "Actions.h"
 #include "Layout.h"
 #include "UpdateInfo.h"
@@ -101,7 +102,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.5.1.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
+    assert(old.parse("0.6.0.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -148,6 +149,10 @@ static void playerTests(){
     puts("PASS motion cadence, pause, drift, seek, volume migration, prefix handoff and bounded gzip");
 }
 int main(int argc,char **argv){
+    assert(offline::space(100,0,20000000,800)&&!offline::space(1,500,20000000,501));
+    assert(!offline::space(0,0,100,30)&&offline::format("0000ftyp0000",12)&&!offline::format("",0));
+    assert(offline::response(206,10,20,true)&&!offline::response(206,10,20,false)&&!offline::response(200,10,20,true));
+    puts("PASS download resume, disk reserve, quota, MP4");
     for(int n=0;n<3;++n)for(int liked=0;liked<2;++liked){
         unsigned mask=action::allowed(n,2,liked,false);
         assert(bool(mask&(1<<action::Like))==!liked);

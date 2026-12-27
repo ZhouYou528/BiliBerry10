@@ -557,6 +557,7 @@ void Browser::open(const Item &item){
     if((page.mode==Thread||page.mode==Responses)&&choice.target!=Write){context(choice);return;}
     if((page.mode==Posts||page.mode==Activities)&&choice.target==Description){context(choice);return;}
     switch(choice.target){
+    case Offline:emit offlineMenu();return;
     case Interact:(new Community(account))->video(choice.id,choice.index);return;
     case FollowUser:(new Community(account))->user(choice.id);return;
     case Write:(new Community(account))->reply(choice.id,page.category,"","",page.title);return;
@@ -797,6 +798,7 @@ void Browser::more(){
     p->appendItem(cn("检查更新"));
     p->appendItem(cn("清理封面缓存"));
     p->appendItem(cn("清空本机观看历史"));
+    p->appendItem(cn("离线视频"));
     if(page.mode==Posts||page.mode==Activities)p->appendItem(cn("所选动态 · 全文、配图与评论"),!page.items.isEmpty());
     p->confirmButton()->setLabel(cn("打开"));
     p->cancelButton()->setLabel(cn("取消"));
@@ -815,7 +817,8 @@ void Browser::menuDone(){
     case 4:emit play("",-2);break;
     case 5:emit update();break;
     case 6:photos.clear();message=cn("已清理封面缓存");repaintBar();break;
-    case 8:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
+    case 8:emit offlineMenu();break;
+    case 9:if(!page.items.isEmpty())context(page.items.value(page.pick));break;
     case 7:{
         clearing=true;
         SystemDialog *confirm=new SystemDialog(this);
@@ -932,6 +935,7 @@ void Browser::mine(){
         if(prefs->contains("sealed"))list.items<<Item(Unlock,cn("解锁保存的登录"));
         list.items<<Item(Scan,cn("扫码登录"),cn("仅本次"))<<Item(Remember,cn("扫码并记住登录"),cn("口令加密，最长 30 天"));
     }
+    list.items<<Item(Offline,cn("离线视频"),cn("下载队列与存储"));
     if(!account->logged())list.items<<Item(Recent,cn("本机观看历史"));
     if(account->logged()||prefs->contains("sealed"))list.items<<Item(Logout,cn("退出及清除登录"));
     show(list,page.mode!=Mine);

@@ -1,5 +1,16 @@
 # BiliBerry 10 测试记录
 
+## 0.7.0.1 · 离线视频 · 原生开发测试版
+
+[下载 0.7.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.7.0.1/BiliBerry10-0.7.0.1.bar) · 370,267 字节
+
+SHA-256 `bae77fc1b9c3d604f1247da8fc54a107a5a1c4f150ac224cddb2a34860f3da01`
+
+相较于 0.6.0.1 测试版
+
+- 新增按分 P 下载、串行队列、前后台暂停、继续、离线播放和删除。
+- 检查下载权限、CID、空间、响应范围、长度与 MP4 文件头。支持存储卡及机身目录，实际卡路径和权限待设备验证。
+
 ## 0.6.0.1 · 社区互动 · 原生开发测试版
 
 [下载 0.6.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.6.0.1/BiliBerry10-0.6.0.1.bar) · 356,596 字节

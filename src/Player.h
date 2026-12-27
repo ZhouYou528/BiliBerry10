@@ -7,6 +7,7 @@
 #include "Updater.h"
 #include "Playback.h"
 #include "Browser.h"
+#include "Downloads.h"
 #include <bb/cascades/TranslateTransition>
 #include <QThread>
 #include <QSettings>
@@ -48,6 +49,7 @@ private slots:
     void prepareInstall();
     void playFromBrowser(QString id,int part);
     void browse();
+    void playFile(QString file,QString id,int part,int ms);
     void fromCloud(QString id,QString cid,int part,int ms);
     void checkUpdate();
     void menuDone();
@@ -60,6 +62,9 @@ private slots:
     void tell(QString value);
 private:
     ui::Container *root;
+    Downloads *downloads;
+    QString offlineFile;
+    int offlineMs;
     Account *account;
     Browser *browser,*info;
     void menu();

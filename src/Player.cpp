@@ -97,6 +97,11 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     attach(scene,browser->root);
     connect(browser,SIGNAL(play(QString,int)),this,SLOT(playFromBrowser(QString,int)));
     connect(browser,SIGNAL(cloudVideo(QString,QString,int,int)),this,SLOT(fromCloud(QString,QString,int,int)));
+    downloads=new Downloads(&prefs,this);offlineMs=0;
+    connect(browser,SIGNAL(offlineMenu()),downloads,SLOT(show()));
+    connect(downloads,SIGNAL(play(QString,QString,int,int)),this,SLOT(playFile(QString,QString,int,int)));
+    connect(downloads,SIGNAL(notify(QString)),this,SLOT(tell(QString)));
+    connect(downloads,SIGNAL(notify(QString)),browser,SLOT(status(QString)));
     connect(browser,SIGNAL(update()),this,SLOT(checkUpdate()));
     connect(&updater,SIGNAL(status(QString)),browser,SLOT(status(QString)));
     root->setLayout(new AbsoluteLayout);
@@ -206,7 +211,13 @@ void Player::browse(){
     hideComment();video->setVisible(false);
     catalog.cancel();stream.close();emit stop();
     browsing=true;root->setVisible(false);browser->root->setVisible(true);
-    browser->resume();
+    browser->resume();downloads->hold(background);offlineFile.clear();
+}
+void Player::playFile(QString file,QString id,int part,int ms){
+    if(!browsing||dialog)return;
+    offlineFile=file;offlineMs=ms;browser->suspend();browsing=false;
+    browser->root->setVisible(false);root->setVisible(true);focus();
+    load(true,id,part,false);
 }
 void Player::playFromBrowser(QString id,int part){
     if(dialog)return;
@@ -316,7 +327,7 @@ bool Player::allowed(int ms,const Note &note)const{
 }
 void Player::renderComments(){
     renderSubtitle();
-    if(background||!dm||preview>=0||(phase!=Playing&&phase!=Paused)||(bottom&&full)){hideComment();return;}
+    if(!offlineFile.isEmpty()||background||!dm||preview>=0||(phase!=Playing&&phase!=Paused)||(bottom&&full)){hideComment();return;}
     static const int durations[]={6500,5000,3600},intervals[]={6000,3000,2000};
     static const unsigned colors[]={0,0xffffff,0xff96bc,0x80ceff,0x83f5c0,0xffe274};
     int duration=durations[speedIndex],delta=position%duration;
@@ -393,7 +404,7 @@ void Player::controls(){
     else if(phase==Finished)poster->setText(cn("已播完"));
     else if(loading)poster->setText(phase==Starting?cn("正在缓冲"):count?cn("获取播放地址"):cn("读取视频详情"));
     if(!active){
-        hint->setText(phase==Failed?problem:local?cn("本地样片    ·    10 秒"):
+        hint->setText(phase==Failed?problem:local?cn(offlineFile.isEmpty()?"本地样片    ·    10 秒":"离线视频"):
                       bv+cn("    ·    360p    ·    访客"));
     }
     progress();renderComments();watch();chrome();
@@ -430,6 +441,7 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     stream.close();catalog.cancel();emit stop();
     subtitles=false;subtitle.clear();
     info->suspend();info->root->setVisible(false);
+    downloads->hold(true);if(!offline)offlineFile.clear();
     local=offline;bv=id;index=page;
     position=duration=0;preview=-1;firstFrame=-1;buffering=false;
     viewMs=urlMs=-1;partLine.clear();
@@ -442,9 +454,9 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
         if(!prior.isEmpty()&&prior.value("part").toInt()==page)pendingResume=prior.value("ms").toInt();
     }
     if(local){
-        phase=Starting;dimensions=QSize(640,360);duration=10000;
+        phase=Starting;dimensions=QSize(640,360);duration=offlineFile.isEmpty()?10000:offlineMs;
         fit();controls();
-        emit start(generation,QUrl::fromLocalFile(QDir::current().absoluteFilePath("app/native/assets/beat.mp4")),
+        emit start(generation,QUrl::fromLocalFile(offlineFile.isEmpty()?QDir::current().absoluteFilePath("app/native/assets/beat.mp4"):offlineFile),
                    video->windowId(),video->windowGroup(),volume,0);
     }else{
         phase=Fetching;
@@ -570,7 +582,7 @@ void Player::watch(){
         if(buffering||advance.elapsed()>3000)s=cn("缓冲中");
         else if(firstFrame>=0&&launch.elapsed()-firstFrame<4500)
             s=cn("起播 %1 秒").arg(firstFrame/1000.,0,'f',1);
-        else s=local?cn("本地样片"):dm?catalog.dmInfo:cn("360p    ·    弹幕关");
+        else s=local?cn(offlineFile.isEmpty()?"本地样片":"离线视频"):dm?catalog.dmInfo:cn("360p    ·    弹幕关");
     }
     if(phase==Failed)s=cn("点按重试");
     if(phase==Finished)s=cn("已结束");
@@ -734,7 +746,7 @@ void Player::menu(){
     if(dialog)return;
     dialog=true;
     SystemListDialog *p=new SystemListDialog(this);
-    p->setTitle(local?cn("本地测试"):catalog.bv==bv?catalog.title:bv);
+    p->setTitle(local?cn(offlineFile.isEmpty()?"本地测试":"离线视频"):catalog.bv==bv?catalog.title:bv);
     p->appendItem(cn("从头播放"));
     p->appendItem(cn("上一 P"));
     p->appendItem(cn("选择分 P"));
@@ -750,6 +762,7 @@ void Player::menu(){
     p->appendItem(cn("播放信息"));
     p->appendItem(cn("视频合集"));
     p->appendItem(listen?cn("关闭后台听"):cn("开启后台听（本次）"));
+    p->appendItem(cn("下载当前分 P"),!local&&bv==catalog.bv);
     p->confirmButton()->setLabel(cn("确定"));
     p->cancelButton()->setLabel(cn("取消"));
     connect(p,SIGNAL(finished(bb::system::SystemUiResult::Type)),this,SLOT(menuDone()));
@@ -768,6 +781,7 @@ void Player::menuDone(){
     else if(action==11)toggleCaption();
     else if(action==12)timing();
     else if(action==13)info->panel(4);
+    else if(action==15&&!local&&bv==catalog.bv)downloads->add(catalog);
     else if(action==14){listen=!listen;tell(listen?cn("允许后台听"):cn("切后台暂停"));}
 }
 
@@ -871,13 +885,13 @@ void Player::timelineDone(){
 
 void Player::inactive(){
     if(background)return;
-    background=true;
+    background=true;downloads->hold(true);
     if(!browsing){
         if(!listen&&phase==Playing)emit command(generation,Engine::Pause,0);
         hideComment();save();
     }
 }
 void Player::foreground(){
-    background=false;
+    background=false;downloads->hold(!browsing);
     if(!browsing){focus();renderComments();}
 }

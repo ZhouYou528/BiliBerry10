@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QTemporaryFile>
 #include <QDateTime>
+#include <QSslConfiguration>
+#include <QSslCertificate>
 #include <openssl/sha.h>
 
 using namespace bb::system;
@@ -32,15 +34,47 @@ void Updater::check(){
 }
 void Updater::request(Step stage,const QString &path){
     step=stage;bytes.clear();
+    tlsProblem.clear();
     QNetworkRequest r(QUrl(QString::fromLatin1(base)+path));
+    // Extend only this fixed HTTPS endpoint's trust store. Keep peer and
+    // hostname checks on for both the version check and the BAR transfer.
+    QFile file("app/native/assets/isrg-root-x1.crt");
+    if(!file.open(QIODevice::ReadOnly)){show(cn("未找到更新证书资源。"));return;}
+    QSslCertificate root(file.readAll(),QSsl::Pem);
+    if(root.isNull()){show(cn("无法读取更新证书。"));return;}
+    QSslConfiguration ssl=QSslConfiguration::defaultConfiguration();
+    QList<QSslCertificate> authorities=ssl.caCertificates();
+    if(!authorities.contains(root))authorities.append(root);
+    ssl.setCaCertificates(authorities);
+    ssl.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    ssl.setProtocol(QSsl::SecureProtocols);
+    ssl.setSslOption(QSsl::SslOptionDisableServerNameIndication,false);
+    r.setSslConfiguration(ssl);
     r.setRawHeader("Accept-Encoding","identity");
     r.setRawHeader("Cache-Control","no-cache");
     r.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
     reply=net.get(r);
     reply->setReadBufferSize(65536);
+    connect(reply,SIGNAL(sslErrors(QList<QSslError>)),this,SLOT(tlsErrors(QList<QSslError>)));
     connect(reply,SIGNAL(readyRead()),this,SLOT(read()));
     connect(reply,SIGNAL(finished()),this,SLOT(complete()));
     timer.start(stage==Check?15000:90000);
+}
+void Updater::tlsErrors(const QList<QSslError> &errors){
+    if(!reply||sender()!=reply||errors.isEmpty())return;
+    QString reason=cn("证书验证失败");
+    QStringList codes;
+    for(int i=0;i<errors.size();++i){
+        QSslError::SslError e=errors[i].error();
+        codes<<QString::number(int(e));
+        if(e==QSslError::CertificateExpired||e==QSslError::CertificateNotYetValid)
+            reason=cn("证书有效期异常，请核对手机日期");
+        else if(e==QSslError::HostNameMismatch)reason=cn("更新域名与证书不匹配");
+        else if(i==0&&(e==QSslError::UnableToGetLocalIssuerCertificate||
+                e==QSslError::UnableToGetIssuerCertificate||e==QSslError::UnableToVerifyFirstCertificate||
+                e==QSslError::CertificateUntrusted))reason=cn("无法验证更新证书链");
+    }
+    tlsProblem=reason+" (TLS "+codes.join(",")+")";
 }
 void Updater::read(){
     if(!reply)return;
@@ -51,11 +85,12 @@ void Updater::read(){
 }
 void Updater::complete(){
     if(!reply||sender()!=reply)return;
+    if(!tlsProblem.isEmpty()){show(tlsProblem);return;}
     int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if(code==404&&step==Check){show(cn("尚未收到 BB10 更新清单，请稍后再试。"));return;}
     if(code!=200||reply->error()!=QNetworkReply::NoError){
         show(reply->error()==QNetworkReply::SslHandshakeFailedError?
-            cn("GitHub 安全连接失败，请检查系统时间和证书。"):
+            cn("GitHub TLS 握手失败，未收到证书错误。请换网络再试。"):
             cn("更新请求失败，HTTP %1，网络码 %2。").arg(code).arg(int(reply->error())));return;
     }
     read();

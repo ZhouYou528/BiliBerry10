@@ -15,7 +15,7 @@ public slots:
     void command(int id,int action,int value);
     void release();
 signals:
-    void snapshot(int id,int state,int position,int duration,QSize dimensions);
+    void snapshot(int id,int state,int position,int duration,QSize dimensions,bool buffering);
     void issue(int id,int operation,int code);
     void completed(int id);
 private slots:

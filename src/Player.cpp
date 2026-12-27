@@ -12,6 +12,7 @@
 #include <bb/cascades/TapHandler>
 #include <bb/cascades/KeyListener>
 #include <bb/cascades/WindowProperty>
+#include <bb/cascades/StockCurve>
 #include <bb/device/DisplayInfo>
 #include <bb/system/SystemPrompt>
 #include <bb/system/SystemUiInputField>
@@ -71,8 +72,8 @@ void Player::hit(Container *c,int action){
 }
 Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.ini",QSettings::IniFormat),
     engine(new Engine),catalog(&network,this),stream(&network,this),generation(0),position(0),
-    duration(0),volume(qBound(0,prefs.value("volume",80).toInt(),100)),preview(-1),index(0),
-    pendingResume(0),firstFrame(-1),phase(Idle),local(false),dm(prefs.value("dm",true).toBool()),dialog(false){
+    duration(0),volume(playback::volume(prefs.value("volume",100).toInt(),!prefs.contains("channelV2"))),preview(-1),index(0),
+    pendingResume(0),firstFrame(-1),phase(Idle),local(false),dm(prefs.value("dm",true).toBool()),dialog(false),buffering(false){
     bv=prefs.value("lastBV","BV1b7411N7P2").toString();
     if(!wire::bv(bv.toAscii().constData()))bv="BV1b7411N7P2";
     index=qBound(0,prefs.value("part",0).toInt(),1023);
@@ -100,8 +101,15 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     poster=label(frame,cn("点按播放"),fg,true,1);
     hint=label(frame,cn("访客模式    ·    360p    ·    M1"),rose,false,1);
     hit(frame,Play);
-    comment=box(frame,0xcb0c0d16);
-    cue=label(comment,"",fg,true,1);
+    comment=new Container;
+    comment->setLayout(new AbsoluteLayout);
+    attach(frame,comment);
+    shadow=label(comment,"",0xc0000000,true,1);
+    cue=label(comment,"",0xffffffff,true,1);
+    scroll=new TranslateTransition;
+    scroll->setTarget(comment);
+    scroll->setEasingCurve(StockCurve::Linear);
+    comment->addAnimation(scroll);
     comment->setVisible(false);
     track=box(root,bg);
     rail=box(track,0xff414359);
@@ -110,6 +118,9 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     connect(track,SIGNAL(touch(bb::cascades::TouchEvent*)),this,SLOT(drag(bb::cascades::TouchEvent*)));
     clockText=label(root,"",soft,true);
     status=label(root,cn("就绪"),mint,false,2);
+    TapHandler *stats=new TapHandler;
+    connect(stats,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(timing()));
+    status->addGestureHandler(stats);
     title=label(root,prefs.value("lastTitle",cn("公开视频试播")).toString(),fg,true);
     detail=label(root,bv+"    /    P"+QString::number(index+1),soft);
     const char *actions[Actions]={"本地样片","输入 BV","−10 秒","播放","+10 秒","上一 P","选集","下一 P","音量 −","弹幕","音量 +","更新"};
@@ -123,7 +134,7 @@ Player::Player():root(new Container),dpi(0),prefs(QDir::homePath()+"/passport.in
     connect(this,SIGNAL(start(int,QUrl,QString,QString,int,int)),engine,SLOT(open(int,QUrl,QString,QString,int,int)));
     connect(this,SIGNAL(command(int,int,int)),engine,SLOT(command(int,int,int)));
     connect(this,SIGNAL(stop()),engine,SLOT(release()));
-    connect(engine,SIGNAL(snapshot(int,int,int,int,QSize)),this,SLOT(refresh(int,int,int,int,QSize)));
+    connect(engine,SIGNAL(snapshot(int,int,int,int,QSize,bool)),this,SLOT(refresh(int,int,int,int,QSize,bool)));
     connect(engine,SIGNAL(issue(int,int,int)),this,SLOT(issue(int,int,int)));
     connect(engine,SIGNAL(completed(int)),this,SLOT(completed(int)));
     thread.start();
@@ -155,6 +166,7 @@ void Player::focus(){root->requestFocus();}
 void Player::resize(const QRectF &rect){
     int w=qRound(rect.width()),h=qRound(rect.height());
     if(w<240||h<240||(w==plan.w&&h==plan.h))return;
+    hideComment();
     plan.arrange(w,h);
     int u=plan.unit;
     place(logo,plan.logo);text(brand,plan.brand,qMin(plan.brand.w/7,u*12/10));
@@ -191,28 +203,46 @@ void Player::progress(){
     QString clock=stamp(t)+"  /  "+(duration?stamp(duration):QString("--:--"));
     if(clockText->text()!=clock)clockText->setText(clock);
 }
+void Player::hideComment(){
+    if(motion.running)scroll->stop();
+    motion.clear();
+    comment->setVisible(false);
+}
 void Player::renderComments(){
-    if(!dm||preview>=0||(phase!=Playing&&phase!=Paused)){comment->setVisible(false);return;}
+    if(!dm||preview>=0||(phase!=Playing&&phase!=Paused)){hideComment();return;}
     int delta;
     QString value;
     if(local){
-        delta=position%5000;
+        delta=position%playback::Motion::Duration;
         value=cn("BiliBerry  滚动弹幕测试");
     }else{
         QMap<int,QString>::const_iterator it=catalog.cues.upperBound(position);
-        if(it==catalog.cues.constBegin()){comment->setVisible(false);return;}
+        if(it==catalog.cues.constBegin()){hideComment();return;}
         --it;value=it.value();delta=position-it.key();
     }
-    if(delta>=5000){comment->setVisible(false);return;}
+    if(delta>=playback::Motion::Duration){hideComment();return;}
+    bool moving=phase==Playing&&!buffering&&advance.elapsed()<450;
+    bool wasRunning=motion.running;
+    int elapsed=wasRunning?int(animationTime.elapsed()):0;
+    if(!motion.update(position-delta,delta,moving,elapsed))return;
+    if(wasRunning)scroll->stop();
     int u=plan.unit;
     int width=qMin(plan.frame.w,(value.size()+2)*u);
-    if(cue->text()!=value||comment->preferredWidth()!=width||comment->preferredHeight()!=u*2){
-        cue->setText(value);
-        place(comment,Box(0,u,width,u*2));
-        text(cue,Box(0,0,width,u*2),u*9/10);
-    }
-    comment->setTranslationX(plan.frame.w-(plan.frame.w+width)*delta/5000.f);
+    cue->setText(value);shadow->setText(value);
+    int pad=qMax(1,u/20);
+    place(comment,Box(0,u,width,u*2));
+    text(shadow,Box(pad,pad,width-pad,u*2-pad),u*9/10);
+    text(cue,Box(0,0,width-pad,u*2-pad),u*9/10);
+    float x=motion.x(plan.frame.w,width);
+    comment->setTranslationX(x);
     comment->setVisible(true);
+    if(moving){
+        scroll->setFromX(x);
+        scroll->setToX(-width);
+        scroll->setDuration(playback::Motion::Duration-delta);
+        animationTime.start();
+        scroll->play();
+    }
 }
 void Player::controls(){
     bool loading=phase==Fetching||phase==Starting;
@@ -240,7 +270,7 @@ void Player::controls(){
     progress();renderComments();watch();
 }
 void Player::save(){
-    prefs.setValue("dm",dm);prefs.setValue("volume",volume);
+    prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
     if(!local&&(phase==Finished||position>0)&&index<catalog.pages.size()&&catalog.bv==bv){
         prefs.setValue("lastBV",bv);prefs.setValue("lastTitle",catalog.title);
         prefs.setValue("part",index);prefs.setValue("cid",catalog.pages[index].cid);
@@ -253,7 +283,8 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     ++generation;
     stream.close();catalog.cancel();emit stop();
     local=offline;bv=id;index=page;
-    position=duration=0;preview=-1;firstFrame=-1;
+    position=duration=0;preview=-1;firstFrame=-1;buffering=false;
+    viewMs=urlMs=-1;metrics.invalidate();partLine.clear();
     problem.clear();transient.invalidate();
     launch.start();advance.start();
     pendingResume=resume&&!offline&&prefs.value("lastBV").toString()==bv&&
@@ -272,16 +303,19 @@ void Player::load(bool offline,const QString &id,int page,bool resume){
     }
 }
 void Player::details(){
+    viewMs=int(launch.elapsed());
     index=catalog.part;
     const VideoPart &p=catalog.pages[index];
     dimensions=p.dimensions;duration=p.duration;
     if(prefs.value("cid").toString()!=p.cid)pendingResume=0;
     title->setText(catalog.title);
-    detail->setText(catalog.owner+(catalog.pages.size()>1?QString("   /   P%1  ").arg(index+1)+p.name:"    /    "+bv));
+    partLine=catalog.owner+(catalog.pages.size()>1?QString("   /   P%1  ").arg(index+1)+p.name:"    /    "+bv);
+    detail->setText(partLine);
     fit();controls();
 }
 void Player::ready(QList<QUrl> sources,int size,int ms){
     if(phase!=Fetching||local)return;
+    urlMs=int(launch.elapsed())-viewMs;
     QUrl source=stream.open(bv,sources,size);
     if(source.isEmpty()){fail(cn("本机视频通道不可用"));return;}
     duration=ms;
@@ -289,28 +323,30 @@ void Player::ready(QList<QUrl> sources,int size,int ms){
     phase=Starting;
     advance.start();controls();
     emit start(generation,source,video->windowId(),video->windowGroup(),volume,pendingResume);
-    if(dm)catalog.sync(pendingResume);
 }
-void Player::refresh(int id,int state,int ms,int length,QSize size){
+void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting){
     if(id!=generation||phase==Finished||phase==Failed)return;
+    buffering=waiting;
     if(length>0&&length<=86400000)duration=length;
     if(!size.isEmpty()&&size!=dimensions){dimensions=size;fit();}
     Phase before=phase;
     if(state==bb::multimedia::MediaState::Started)phase=Playing;
     if(state==bb::multimedia::MediaState::Paused)phase=Paused;
     if(before==Paused&&phase==Playing)advance.restart();
-    if(ms>=0&&ms<=86400000&&ms!=position){
+    bool changed=ms>=0&&ms<=86400000&&ms!=position;
+    if(changed){
         advance.restart();position=ms;
         if(firstFrame<0&&ms>0)firstFrame=int(launch.elapsed());
     }
     if(phase==Playing||phase==Paused){
-        if(!local&&dm)catalog.sync(position);
+        if(!local&&dm&&firstFrame>=0)catalog.sync(position);
         if(phase!=before){controls();if(phase==Paused)save();}
-        else{progress();renderComments();}
+        else{if(changed)progress();renderComments();}
     }
 }
 void Player::fail(QString text){
     save();
+    if(!local)catalog.invalidateSource();
     ++generation;catalog.cancel();stream.close();emit stop();
     phase=Failed;problem=text;transient.invalidate();
     controls();
@@ -342,7 +378,18 @@ void Player::prepareInstall(){
     save();
     if(phase==Playing)emit command(generation,Engine::Toggle,0);
 }
+static QString seconds(int ms){
+    return ms<0?QString("-"):QString::number(ms/1000.,'f',1);
+}
+void Player::timing(){
+    if(!generation||local||urlMs<0||partLine.isEmpty())return;
+    if(metrics.isValid()){metrics.invalidate();detail->setText(partLine);return;}
+    metrics.start();
+    detail->setText(cn("秒   详情 %1   地址 %2   首包 %3   起播 %4")
+        .arg(seconds(viewMs)).arg(seconds(urlMs)).arg(seconds(stream.firstDataMs)).arg(seconds(firstFrame)));
+}
 void Player::watch(){
+    if(metrics.isValid()&&metrics.elapsed()>8000)timing();
     if((phase==Starting||phase==Playing)&&advance.elapsed()>30000){
         fail(problem.isEmpty()?cn("播放超时，请重试"):problem);return;
     }
@@ -353,7 +400,7 @@ void Player::watch(){
     if(phase==Fetching||phase==Starting)s=cn("加载中  %1 秒").arg(launch.elapsed()/1000);
     if(phase==Paused)s=cn("已暂停    ·    音量 %1").arg(volume);
     if(phase==Playing){
-        if(advance.elapsed()>3000)s=cn("缓冲中");
+        if(buffering||advance.elapsed()>3000)s=cn("缓冲中");
         else if(firstFrame>=0&&launch.elapsed()-firstFrame<4500)
             s=cn("起播 %1 秒").arg(firstFrame/1000.,0,'f',1);
         else s=local?cn("本地样片"):dm?catalog.dmInfo:cn("360p    ·    弹幕关");
@@ -364,6 +411,7 @@ void Player::watch(){
 }
 void Player::jump(int target){
     if((phase!=Playing&&phase!=Paused)||duration<2)return;
+    hideComment();
     emit command(generation,Engine::Seek,qBound(0,target,qMax(0,duration-250)));
 }
 void Player::drag(TouchEvent *e){
@@ -381,6 +429,7 @@ void Player::press(KeyEvent *e){
     if(k==" "||e->key()==32||e->keycap()==32)invoke(Play);
     else if(k=="g")invoke(Input);
     else if(k=="u")invoke(Update);
+    else if(k=="v")timing();
     else if(k=="p")invoke(Part);
     else if(k=="b")invoke(Previous);
     else if(k=="n")invoke(Next);

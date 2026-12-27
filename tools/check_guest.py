@@ -1,15 +1,20 @@
 """Opt-in smoke check. Fetch public metadata, MP4 header bytes and one DM segment only."""
-import json, re, subprocess, sys
+import gzip, json, re, subprocess, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 def fetch(url, span=None):
+    json_api=url.startswith(api) and 'seg.so' not in url
     args=['curl','-fsS','--max-time','18','-H','User-Agent: BiliBerry/1.8.1',
-          '-H','Referer: https://www.bilibili.com/video/'+bv+'/', '-H','Accept-Encoding: identity']
+          '-H','Referer: https://www.bilibili.com/video/'+bv+'/', '-H','Accept-Encoding: '+('gzip' if json_api else 'identity')]
     if span:
         args+=['--range',span,'--max-filesize','65536','--write-out','%{response_code}']
     p=subprocess.run(args+[url],capture_output=True)
     if p.returncode: raise RuntimeError('curl %d'%p.returncode)
+    if json_api and p.stdout.startswith(b'\x1f\x8b'):
+        body=gzip.decompress(p.stdout)
+        print('gzip JSON',len(p.stdout),'/',len(body),'bytes')
+        return body
     return p.stdout
 
 api='https://api.bilibili.com/x/'

@@ -6,6 +6,7 @@
 #include <QNetworkReply>
 #include <QTimer>
 #include <QUrl>
+#include <QElapsedTimer>
 
 QNetworkRequest guest(const QUrl &url,const QString &bv);
 QUrl allowedMedia(const QString &value);
@@ -16,11 +17,14 @@ public:
     Stream(QNetworkAccessManager *net,QObject *parent);
     QUrl open(const QString &id,const QList<QUrl> &sources,int length);
     void close();
-    int requests;
+    int requests,firstDataMs;
 signals:
     void fault(QString reason);
+    void headChanged();
 private slots:
     void accept();
+    void readHead();
+    void cancelHead();
 private:
     friend class Transfer;
     QTcpServer listener;
@@ -30,6 +34,11 @@ private:
     int total;
     QList<QUrl> urls;
     QList<Transfer*> clients;
+    QElapsedTimer elapsed;
+    QTimer headTimeout;
+    QNetworkReply *head;
+    QByteArray prefix;
+    QNetworkReply *takeHead();
 };
 
 class Transfer : public QObject {
@@ -48,10 +57,11 @@ private:
     QNetworkReply *reply;
     QTimer idle;
     QByteArray headers;
-    bool partial,started,validated,done;
+    bool partial,started,validated,done,reading;
     int lo,hi,offset,tries;
     QByteArray response()const;
     void fetch();
+    void attach(QNetworkReply *r);
     void retry(const QString &why);
     void drop();
     void finish(const QByteArray &error=QByteArray());

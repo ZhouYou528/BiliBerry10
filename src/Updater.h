@@ -3,6 +3,7 @@
 #include "UpdateInfo.h"
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QSslError>
 #include <QTimer>
 #include <bb/system/InvokeManager>
 
@@ -16,6 +17,7 @@ signals:
     void status(QString message);
     void installing();
 private slots:
+    void tlsErrors(const QList<QSslError> &errors);
     void read();
     void complete();
     void timeout();
@@ -30,7 +32,7 @@ private:
     bb::system::InvokeManager invoker;
     ota::Info update;
     QByteArray bytes;
-    QString fileName;
+    QString fileName,tlsProblem;
     bool shared;
     void request(Step stage,const QString &path);
     void release();

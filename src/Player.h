@@ -4,6 +4,8 @@
 #include "Engine.h"
 #include "Layout.h"
 #include "Updater.h"
+#include "Playback.h"
+#include <bb/cascades/TranslateTransition>
 #include <QThread>
 #include <QSettings>
 #include <QElapsedTimer>
@@ -32,12 +34,13 @@ private slots:
     void promptDone();
     void details();
     void ready(QList<QUrl> sources,int size,int ms);
-    void refresh(int id,int state,int position,int ms,QSize dimensions);
+    void refresh(int id,int state,int position,int ms,QSize dimensions,bool buffering);
     void issue(int id,int action,int code);
     void completed(int id);
     void fail(QString text);
     void streamError(QString text);
     void watch();
+    void timing();
     void save();
     void updateStatus(QString value);
     void prepareInstall();
@@ -49,6 +52,10 @@ private:
     ui::ForeignWindowControl *video;
     ui::Label *brand,*title,*detail,*clockText,*status,*cue,*poster,*hint,*captions[layout::Actions];
     ui::Control *logo;
+    ui::Label *shadow;
+    ui::TranslateTransition *scroll;
+    QElapsedTimer animationTime;
+    playback::Motion motion;
     QSettings prefs;
     QThread thread;
     Engine *engine;
@@ -57,12 +64,14 @@ private:
     Stream stream;
     Updater updater;
     QTimer heartbeat;
-    QElapsedTimer launch,transient,advance;
+    QElapsedTimer launch,transient,advance,metrics;
+    QString partLine;
+    int viewMs,urlMs;
     int generation,position,duration,volume,preview,index,pendingResume,firstFrame;
     QString bv,problem,updateMessage;
     enum Phase { Idle, Fetching, Starting, Playing, Paused, Finished, Failed };
     Phase phase;
-    bool local,dm,dialog;
+    bool local,dm,dialog,buffering;
     ui::Container *box(ui::Container*,unsigned color);
     ui::Label *label(ui::Container*,const QString&,unsigned color,bool bold=false,int align=0);
     void hit(ui::Container*,int action);
@@ -71,6 +80,7 @@ private:
     void controls();
     void progress();
     void renderComments();
+    void hideComment();
     void invoke(int action);
     void prompt(bool parts);
     void load(bool offline,const QString &id,int page,bool resume);

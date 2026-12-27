@@ -1,4 +1,5 @@
 #include "Catalog.h"
+#include "Inflate.h"
 #include <bb/data/JsonDataAccess>
 #include <QSslSocket>
 
@@ -22,11 +23,15 @@ void Catalog::stop(){
 void Catalog::cancel(){
     stop();cues.clear();dmInfo.clear();segment=loaded=prior=-1;
 }
+void Catalog::invalidateSource(){
+    sourceAge.invalidate();cachedUrls.clear();cachedCid.clear();
+}
 void Catalog::load(const QString &id,int index){
     cancel();
     if(!QSslSocket::supportsSsl()){emit failed(cn("系统 SSL 不可用"));return;}
     part=index;
     if(bv==id&&!pages.isEmpty()){playUrl();return;}
+    invalidateSource();
     pages.clear();title.clear();owner.clear();bv=id;
     request(View,"web-interface/view?bvid="+bv);
 }
@@ -35,6 +40,7 @@ void Catalog::request(Step action,const QString &path){
     limitBytes=step==View?2097152:step==Play?262144:1048576;
     QNetworkRequest r=guest(QUrl("https://api.bilibili.com/x/"+path),bv);
     if(step==Danmaku)r.setPriority(QNetworkRequest::LowPriority);
+    else r.setRawHeader("Accept-Encoding","gzip");
     reply=network->get(r);
     reply->setReadBufferSize(limitBytes+1);
     connect(reply,SIGNAL(readyRead()),this,SLOT(limit()));
@@ -58,9 +64,17 @@ void Catalog::complete(){
               QString("HTTP %1 / %2").arg(code).arg(int(reply->error())));return;
     }
     if(reply->bytesAvailable()>limitBytes){error(cn("响应过大"));return;}
+    QByteArray encoding=reply->rawHeader("Content-Encoding").trimmed().toLower();
     QByteArray body=reply->readAll();
     stop();
     if(step==Danmaku){parseDm(body);return;}
+    if(encoding=="gzip"){
+        QByteArray json;
+        json.resize(limitBytes+1);
+        int size=wire::inflateJson(body.constData(),body.size(),json.data(),json.size());
+        if(size<=0||size>limitBytes){error(cn("压缩数据无效"));return;}
+        json.truncate(size);body.swap(json);
+    }
     bb::data::JsonDataAccess json;
     QVariantMap envelope=json.loadFromBuffer(body).toMap();
     if(json.hasError()||!envelope.contains("code")){error(cn("格式异常"));return;}
@@ -95,6 +109,10 @@ void Catalog::parseView(const QVariantMap &data){
 void Catalog::playUrl(){
     if(part<0||part>=pages.size())part=0;
     emit details();
+    if(sourceAge.isValid()&&sourceAge.elapsed()<60000&&cachedCid==pages[part].cid){
+        emit ready(cachedUrls,cachedBytes,cachedDuration);return;
+    }
+    invalidateSource();
     request(Play,"player/playurl?bvid="+bv+"&cid="+pages[part].cid+"&qn=16&fnval=1&fnver=0&fourk=0");
 }
 void Catalog::parsePlay(const QVariantMap &data){
@@ -115,6 +133,8 @@ void Catalog::parsePlay(const QVariantMap &data){
     if(sources.isEmpty()){error(cn("无可用 CDN"));return;}
     int ms=data.value("timelength").toInt();
     if(ms<1||ms>86400000)ms=pages[part].duration;
+    cachedUrls=sources;cachedCid=pages[part].cid;
+    cachedBytes=int(size);cachedDuration=ms;sourceAge.start();
     emit ready(sources,int(size),ms);
 }
 void Catalog::sync(int ms){

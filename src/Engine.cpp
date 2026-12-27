@@ -22,10 +22,14 @@ void Engine::open(int id,QUrl source,QString window,QString group,int volume,int
     if(!group.isEmpty())player->setWindowGroupId(group);
     MediaError::Type result=player->setVideoOutput(VideoOutput::PrimaryDisplay);
     if(result==MediaError::None)result=player->setSourceUrl(source);
+    if(result==MediaError::None){
+        player->setStatusInterval(100);
+        player->setVolume(volume/100.0);
+    }
     if(result==MediaError::None)result=player->play();
     if(result!=MediaError::None){error(result,0);return;}
     command(id,Volume,volume);
-    timer->start(80);
+    timer->start(100);
     refresh();
 }
 void Engine::refresh(){
@@ -35,7 +39,8 @@ void Engine::refresh(){
         command(generation,Seek,ms);
     }
     emit snapshot(generation,int(player->mediaState()),int(player->position()),
-                  int(player->duration()),player->videoDimensions());
+                  int(player->duration()),player->videoDimensions(),
+                  player->bufferStatus()==BufferStatus::Buffering);
 }
 void Engine::command(int id,int action,int value){
     if(!player||generation!=id)return;

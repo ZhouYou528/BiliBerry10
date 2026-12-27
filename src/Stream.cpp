@@ -1,5 +1,6 @@
 #include "Stream.h"
 #include "Wire.h"
+#include "Playback.h"
 #include <QNetworkProxy>
 #include <QUuid>
 
@@ -21,22 +22,77 @@ QUrl allowedMedia(const QString &value){
 }
 // The native player is a blocking HTTP client. It gets only an ephemeral
 // loopback URL. Only the authenticated HTTPS connection sees the CDN query.
-Stream::Stream(QNetworkAccessManager *net,QObject *parent):QObject(parent),requests(0),network(net),total(0){
+Stream::Stream(QNetworkAccessManager *net,QObject *parent):QObject(parent),requests(0),firstDataMs(-1),network(net),total(0),head(0){
     listener.setProxy(QNetworkProxy::NoProxy);
     listener.setMaxPendingConnections(4);
     connect(&listener,SIGNAL(newConnection()),this,SLOT(accept()));
+    headTimeout.setSingleShot(true);
+    connect(&headTimeout,SIGNAL(timeout()),this,SLOT(cancelHead()));
+}
+static QNetworkRequest mediaRequest(const QUrl &url,const QString &bv,int offset,int last){
+    QNetworkRequest r=guest(url,bv);
+    r.setRawHeader("Range","bytes="+QByteArray::number(offset)+"-"+QByteArray::number(last));
+    r.setPriority(QNetworkRequest::HighPriority);
+    return r;
+}
+static bool correctSpan(QNetworkReply *r,int first,int last,int total){
+    QByteArray span="bytes "+QByteArray::number(first)+"-"+QByteArray::number(last)+"/"+QByteArray::number(total);
+    return r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==206&&
+           r->rawHeader("Content-Range").trimmed()==span&&
+           (!r->hasRawHeader("Content-Length")||r->rawHeader("Content-Length").toLongLong()==last-first+1);
 }
 QUrl Stream::open(const QString &id,const QList<QUrl> &sources,int length){
     close();
     if(sources.isEmpty()||length<=0||!listener.listen(QHostAddress::LocalHost,0))return QUrl();
     bv=id;urls=sources;total=length;
     path="/"+QUuid::createUuid().toString().mid(1,36).toAscii()+".mp4";
+    // Start the one media connection while BB10 opens its native output.
+    // Retain a bounded prefix for repeated probes, then hand off the same
+    // live reply to a sequential reader without a second CDN round trip.
+    elapsed.start();firstDataMs=-1;
+    head=network->get(mediaRequest(urls.first(),bv,0,total-1));
+    head->setReadBufferSize(128*1024);
+    connect(head,SIGNAL(readyRead()),this,SLOT(readHead()));
+    connect(head,SIGNAL(finished()),this,SLOT(readHead()));
+    headTimeout.start(4500);
     return QUrl("http://127.0.0.1:"+QString::number(listener.serverPort())+QString::fromLatin1(path));
 }
 void Stream::close(){
     listener.close();
     while(!clients.isEmpty())clients.last()->dispose();
+    cancelHead();prefix=QByteArray();
     urls.clear();path.clear();requests=0;
+}
+QNetworkReply *Stream::takeHead(){
+    QNetworkReply *r=head;
+    r->disconnect(this);head=0;
+    headTimeout.stop();return r;
+}
+void Stream::cancelHead(){
+    if(!head)return;
+    QNetworkReply *r=takeHead();
+    if(!r->isFinished())r->abort();
+    r->deleteLater();
+    emit headChanged();
+}
+void Stream::readHead(){
+    if(!head||sender()!=head)return;
+    if(prefix.isEmpty()){
+        if(head->bytesAvailable()<8&&!head->isFinished())return;
+        if(!correctSpan(head,0,total-1,total)||head->peek(8).mid(4,4)!="ftyp"){
+            cancelHead();return;
+        }
+        firstDataMs=int(elapsed.elapsed());
+    }
+    int room=qMin(int(playback::HeaderBytes),total)-prefix.size();
+    if(room<=0)return;
+    QByteArray block=head->read(room);
+    prefix.append(block);
+    if(prefix.size()==total||(head->isFinished()&&!head->bytesAvailable())){cancelHead();return;}
+    if(!block.isEmpty()){
+        headTimeout.start(4500);
+        emit headChanged();
+    }
 }
 void Stream::accept(){
     while(listener.hasPendingConnections()){
@@ -48,7 +104,7 @@ void Stream::accept(){
     }
 }
 Transfer::Transfer(Stream *parent,QTcpSocket *socket):QObject(parent),server(parent),client(socket),
-    reply(0),partial(false),started(false),validated(false),done(false),lo(0),hi(parent->total-1),offset(0),tries(0){
+    reply(0),partial(false),started(false),validated(false),done(false),reading(false),lo(0),hi(parent->total-1),offset(0),tries(0){
     client->setParent(this);
     client->setReadBufferSize(8193);
     connect(client,SIGNAL(readyRead()),this,SLOT(read()));
@@ -68,6 +124,7 @@ void Transfer::drop(){
 void Transfer::dispose(){
     done=true;idle.stop();drop();
     server->clients.removeOne(this);
+    server->disconnect(this);
     client->disconnect(this);
     client->abort();deleteLater();
 }
@@ -90,7 +147,7 @@ QByteArray Transfer::response()const{
            QByteArray::number(hi-lo+1)+"\r\nConnection: close\r\n\r\n";
 }
 void Transfer::read(){
-    if(done||reply||started)return;
+    if(done||reading)return;
     headers+=client->readAll();
     if(headers.size()>8192||headers.contains('\0')){finish("400 Bad Request");return;}
     int end=headers.indexOf("\r\n\r\n");
@@ -110,15 +167,17 @@ void Transfer::read(){
     }
     if(first[0]=="HEAD"){client->write(response());finish();return;}
     ++server->requests;
-    offset=lo;
-    fetch();
+    offset=lo;reading=true;
+    connect(server,SIGNAL(headChanged()),this,SLOT(pump()));
+    idle.start(12000);
+    pump();
 }
 void Transfer::fetch(){
     validated=false;
-    QNetworkRequest r=guest(server->urls[tries%server->urls.size()],server->bv);
-    r.setRawHeader("Range","bytes="+QByteArray::number(offset)+"-"+QByteArray::number(hi));
-    r.setPriority(QNetworkRequest::HighPriority);
-    reply=server->network->get(r);
+    attach(server->network->get(mediaRequest(server->urls[tries%server->urls.size()],server->bv,offset,hi)));
+}
+void Transfer::attach(QNetworkReply *r){
+    reply=r;
     reply->setReadBufferSize(256*1024);
     connect(reply,SIGNAL(readyRead()),this,SLOT(pump()));
     connect(reply,SIGNAL(finished()),this,SLOT(pump()));
@@ -131,24 +190,40 @@ void Transfer::retry(const QString &why){
     finish("502 Bad Gateway");
 }
 void Transfer::expire(){
-    if(done||!reply)dispose();
+    if(done)dispose();
     else if(client->bytesToWrite()>=128*1024)idle.start(12000);
+    else if(!reply)dispose();
     else retry(QString::fromUtf8("CDN 超时"));
 }
 void Transfer::pump(){
-    if(done||!reply)return;
+    if(done||!reading)return;
+    while(!reply){
+        if(client->bytesToWrite()>=128*1024)return;
+        playback::Source source=playback::sourceFor(offset,server->prefix.size(),server->head!=0);
+        if(source==playback::WaitForHead)return;
+        if(source==playback::NewRange){fetch();return;}
+        if(!started){client->write(response());started=true;}
+        if(source==playback::ContinueStream){
+            validated=true;
+            attach(server->takeHead());
+            break;
+        }
+        int n=qMin(32768,qMin(server->prefix.size()-offset,hi-offset+1));
+        if(client->write(server->prefix.constData()+offset,n)!=n){dispose();return;}
+        offset+=n;idle.start(12000);
+        if(offset>hi){finish();return;}
+    }
     if(!validated){
         int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if(!code&&!reply->isFinished())return;
-        QByteArray span="bytes "+QByteArray::number(offset)+"-"+QByteArray::number(hi)+"/"+QByteArray::number(server->total);
-        if(code!=206||reply->rawHeader("Content-Range").trimmed()!=span||
-           (reply->hasRawHeader("Content-Length")&&reply->rawHeader("Content-Length").toLongLong()!=hi-offset+1)){
+        if(!correctSpan(reply,offset,hi,server->total)){
             retry(QString("CDN %1 / %2").arg(code).arg(int(reply->error())));return;
         }
         if(!offset&&reply->bytesAvailable()<8&&!reply->isFinished()&&hi>=7)return;
         if(!offset&&hi>=7&&reply->peek(8).mid(4,4)!="ftyp"){
             retry(QString::fromUtf8("MP4 文件头异常"));return;
         }
+        if(server->firstDataMs<0&&reply->bytesAvailable()>0)server->firstDataMs=int(server->elapsed.elapsed());
         validated=true;
         if(!started){client->write(response());started=true;}
     }

@@ -1,5 +1,7 @@
 #include "Layout.h"
 #include "UpdateInfo.h"
+#include "Inflate.h"
+#include "Playback.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string>
@@ -38,7 +40,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.1.0.2")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
+    assert(old.parse("0.2.0.1")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));
@@ -49,7 +51,43 @@ static void manifest(const std::string &s){
     for(size_t i=0;i<s.size();++i)assert(!info.parse(s.data(),i));
     puts("PASS OTA manifest, numeric upgrades, invalid version, wrong identity, truncation and URL injection");
 }
+static void playerTests(){
+    using namespace playback;
+    assert(volume(80,true)==100&&volume(80,false)==80&&volume(0,true)==0&&volume(60,true)==60);
+    Motion motion;
+    assert(motion.update(1130,0,true,0));
+    assert(motion.x(1440,560)==1440);
+    for(int t=100;t<=2500;t+=100)assert(!motion.update(1130,t,true,t+20));
+    assert(motion.update(1130,2500,false,2500));
+    assert(motion.x(1440,560)==440&&!motion.update(1130,2500,false,3000));
+    assert(motion.update(1130,2500,true,0));
+    assert(!motion.update(1130,2600,true,100));
+    assert(motion.update(1130,4550,true,200));
+    assert(motion.update(7000,0,true,100));
+    assert(sourceFor(0,0,true)==WaitForHead&&sourceFor(0,16,true)==Cached);
+    assert(sourceFor(700000,16,true)==NewRange&&sourceFor(16,16,false)==NewRange);
+    assert(sourceFor(HeaderBytes,HeaderBytes,true)==ContinueStream);
+    assert(sourceFor(HeaderBytes,HeaderBytes,false)==NewRange);
+    assert(sourceFor(0,HeaderBytes,false)==Cached);
+    char encoded[128],plain[64];
+    z_stream z;memset(&z,0,sizeof(z));
+    assert(deflateInit2(&z,6,Z_DEFLATED,MAX_WBITS+16,8,Z_DEFAULT_STRATEGY)==Z_OK);
+    char json[]="{\"code\":0}";
+    z.next_in=(Bytef*)json;z.avail_in=sizeof(json)-1;
+    z.next_out=(Bytef*)encoded;z.avail_out=sizeof(encoded);
+    assert(deflate(&z,Z_FINISH)==Z_STREAM_END);
+    int size=z.total_out;
+    deflateEnd(&z);
+    assert(wire::inflateJson(encoded,size,plain,64)==sizeof(json)-1);
+    assert(!memcmp(json,plain,sizeof(json)-1));
+    assert(wire::inflateJson(encoded,size,plain,3)==-1);
+    assert(wire::inflateJson(encoded,size-1,plain,64)==-1);
+    encoded[size-2]^=1;
+    assert(wire::inflateJson(encoded,size,plain,64)==-1);
+    puts("PASS motion cadence, pause, drift, seek, volume migration, prefix handoff and bounded gzip");
+}
 int main(int argc,char **argv){
+    playerTests();
     for(int w=480;w<=1600;w+=10)for(int h=480;h<=1600;h+=10)screen(w,h,false);
     int sizes[][2]={{1440,1440},{720,720},{720,1280},{768,1280},{1280,720},{1280,768}};
     for(int i=0;i<6;++i)screen(sizes[i][0],sizes[i][1],true);

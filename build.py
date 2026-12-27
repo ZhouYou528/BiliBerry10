@@ -32,12 +32,15 @@ def build(which):
     if media:
         shutil.copyfile(root/'assets/beat.mp4',assets/'beat.mp4')
     version='0.2.0' if online else '0.1.0'
-    build_id=2 if which=='B' else 1
+    build_id=1 if which=='A' else 2
     package='BiliBerry10-'+version+'.'+str(build_id)+'-'+which+'.bar'
     descriptor=(root/'bar-descriptor.xml').read_text().replace('@BUILD@',str(build_id)).replace('@VERSION@',version)
     descriptor=descriptor.replace('@MEDIA@','<asset path="assets/beat.mp4">assets/beat.mp4</asset>' if media else '')
     descriptor=descriptor.replace('@NET@','<permission>access_internet</permission>' if media else '')
     if online:
+        cert='isrg-root-x1.crt'
+        shutil.copyfile(root/'assets'/cert,assets/cert)
+        descriptor=descriptor.replace('</qnx>','    <asset path="assets/isrg-root-x1.crt">assets/isrg-root-x1.crt</asset>\n</qnx>')
         descriptor=descriptor.replace('<autoOrients>false','<autoOrients>true')
         descriptor=descriptor.replace('</qnx>','    <permission>access_shared</permission>\n</qnx>')
     (out/'bar-descriptor.xml').write_text(descriptor)
@@ -69,7 +72,7 @@ def build(which):
     libraries=['-lbbcascades','-lbbdevice','-lbbplatform','-lbb']
     if media:
         libraries+=['-lbbmultimedia','-lbbdata','-lQtNetwork','-lsocket']
-    if online:libraries+=['-lbbsystem','-lcrypto']
+    if online:libraries+=['-lbbsystem','-lcrypto','-lz']
     paths=[]
     for d in [lib,lib/'gcc/4.6.3',usr,qt]:
         paths.extend(['-rpath-link',d,'-L'+str(d)])

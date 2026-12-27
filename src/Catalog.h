@@ -4,6 +4,7 @@
 #include "Wire.h"
 #include <QMap>
 #include <QSize>
+#include <QElapsedTimer>
 struct VideoPart {
     QString name,cid;
     QSize dimensions;
@@ -18,6 +19,7 @@ public:
     int part;
     void load(const QString &id,int index);
     void cancel();
+    void invalidateSource();
     void sync(int ms);
     QMap<int,QString> cues;
     QString dmInfo;
@@ -36,6 +38,10 @@ private:
     enum Step { View, Play, Danmaku };
     Step step;
     int segment,loaded,prior,limitBytes;
+    QElapsedTimer sourceAge;
+    QList<QUrl> cachedUrls;
+    QString cachedCid;
+    int cachedBytes,cachedDuration;
     void stop();
     void request(Step action,const QString &path);
     void error(QString reason);

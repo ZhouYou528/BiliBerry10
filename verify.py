@@ -15,7 +15,7 @@ def elf_symbols(path,imported):
     return symbols
 def verify(which):
     out=Path('build')/which
-    version={'A':'0.1.0.1','B':'0.1.0.2','M1':'0.2.0.1'}[which]
+    version={'A':'0.1.0.1','B':'0.1.0.2','M1':'0.2.0.2'}[which]
     bar=out/('BiliBerry10-'+version+'-'+which+'.bar')
     with zipfile.ZipFile(bar) as z:
         assert z.testzip() is None
@@ -24,6 +24,11 @@ def verify(which):
         entries=re.findall(r'Archive-Asset-Name: (.+)\nArchive-Asset-SHA-512-Digest: (.+)',s)
         files={'native/BiliBerry10','native/bar-descriptor.xml','native/assets/icon.png','native/assets/.assets.index'}
         if which!='A':files.add('native/assets/beat.mp4')
+        if which=='M1':
+            import ssl
+            files.add('native/assets/isrg-root-x1.crt')
+            pem=z.read('native/assets/isrg-root-x1.crt').decode('ascii')
+            assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()=='96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6'
         assert files==set(p for p,d in entries)
         assert sorted(files|{'META-INF/MANIFEST.MF'})==sorted(z.namelist())
         for p,d in entries:
@@ -50,7 +55,7 @@ def verify(which):
     return m
 a,b,c=map(verify,['A','B','M1'])
 assert all(a[k]==b[k]==c[k] for k in ('Package-Id','Package-Author-Id','Package-Name','Application-Id'))
-assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.2.0.1')
+assert (a['Package-Version'],b['Package-Version'],c['Package-Version'])==('0.1.0.1','0.1.0.2','0.2.0.2')
 print('PASS same app and author identity, increasing version')
 ff=next((root.parent/'toolchain/media/imageio_ffmpeg/binaries').glob('ffmpeg-macos-*'))
 def decode(*params):

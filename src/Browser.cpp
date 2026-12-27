@@ -65,7 +65,7 @@ void Browser::text(Label *l,const Box &r,int px,bool wrap){
     put(l,Box(r.x,r.y+dy,r.w,r.h-dy));
 }
 Browser::Browser(QSettings *settings,float density,QObject *parent,bool embedded):
-    QObject(parent),root(new Container),embedded(embedded),restoring(false),pulling(false),lastRow(-1),topRow(-1),anchor(0),startY(-1),prefs(settings),dpi(density),
+    QObject(parent),root(new Container),embedded(embedded),restoring(false),pulling(false),held(false),lastRow(-1),topRow(-1),anchor(0),startY(-1),prefs(settings),dpi(density),
     style(qBound(0,settings->value("grid",1).toInt(),3)),w(0),h(0),
     visitor(false),active(!embedded),started(embedded),failed(false),clearing(false),request(0),photos(32){
     root->setLayout(new AbsoluteLayout);
@@ -230,8 +230,13 @@ void Browser::clearPhotos(){
         downloads.remove(r);r->disconnect(this);r->abort();r->deleteLater();
     }
 }
+void Browser::deferPhotos(bool hold){
+    if(hold==held)return;
+    held=hold;
+    if(!hold)pump();
+}
 void Browser::pump(){
-    while(active&&!queue.isEmpty()&&downloads.size()<3){
+    while(!held&&active&&!queue.isEmpty()&&downloads.size()<3){
         QString entry=queue.takeFirst();
         int attempt=entry.left(1).toInt();
         QString source=entry.mid(1);
@@ -418,6 +423,11 @@ void Browser::window(bool force){
         if(wanted.contains(downloads.value(r)))continue;
         downloads.remove(r);r->disconnect(this);r->abort();r->deleteLater();
     }
+    for(int i=last-1;i>=first;--i){
+        if(grid.cell(i).bottom()<=page.scroll||grid.cell(i).y>=page.scroll+grid.area.h)continue;
+        QString key="0"+tiles[i%shelf::MaxCells].source;
+        if(queue.removeOne(key))queue.prepend(key);
+    }
     highlight();pump();
 }
 void Browser::scrolled(QRectF rect,float){
@@ -494,7 +504,7 @@ void Browser::show(const Screen &next,bool remember){
         history.append(page);
     }
     page=next;
-    if(page.mode==Zones)page.zones();
+    if(page.mode==Zones&&page.items.isEmpty())page.zones();
     if(page.mode==Search){
         input->setText(page.id);suggest(page.id);
     }else render();
@@ -502,7 +512,7 @@ void Browser::show(const Screen &next,bool remember){
     if(!page.route().isEmpty()&&page.items.isEmpty())fetch(page);
 }
 void Browser::goBack(){
-    if(history.isEmpty()){if(page.mode!=Hot)show(Screen(Hot,cn("热门视频")),false);return;}
+    if(history.isEmpty()){if(page.mode!=Hot)show(savedTabs.contains(0)?savedTabs.take(0):Screen(Hot,cn("热门视频")),false);return;}
     Screen prior=history.takeLast();
     show(prior,false);
 }
@@ -625,8 +635,12 @@ void Browser::tab(int i){
     }
     const Mode modes[]={Hot,Zones,Ranking,Trends};
     const char *tabs[]={"热门视频","分区","全站榜单","热搜"};
-    if(i==0){history.clear();show(Screen(Hot,cn(tabs[i])),false);}
-    else if(page.mode!=modes[i])show(Screen(modes[i],cn(tabs[i])));
+    if(page.mode==modes[i]){viewport->scrollToPoint(0,0,ScrollAnimation::Smooth);return;}
+    for(int j=0;j<4;++j)if(page.mode==modes[j])savedTabs[j]=page;
+    if(i==0)history.clear();
+    Screen to=savedTabs.take(i);
+    if(to.title.isEmpty())to=Screen(modes[i],cn(tabs[i]));
+    show(to,i!=0&&history.isEmpty());
 }
 void Browser::choose(int action){
     if(!active||!w||clearing)return;
@@ -636,7 +650,7 @@ void Browser::choose(int action){
     if(action==Upgrade){more();return;}
     if(action>=Tab0&&action<=Tab3){tab(action-Tab0);return;}
     if(action==Home){
-        history.clear();show(Screen(Hot,cn("热门视频")),false);return;
+        history.clear();show(savedTabs.contains(0)?savedTabs.take(0):Screen(Hot,cn("热门视频")),false);return;
     }
     if(action==Style&&!page.simple()){
         anchor=page.scroll>0?qMax(1,(page.scroll-grid.offset)/grid.pitch*grid.cols):0;style=(style+1)%4;prefs->setValue("grid",style);prefs->sync();render();return;

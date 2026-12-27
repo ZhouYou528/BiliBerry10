@@ -29,6 +29,7 @@ public:
     void resize(int width,int height);
     void resume();
     void suspend();
+    void deferPhotos(bool hold);
 
 signals:
     void play(QString id,int index);
@@ -73,7 +74,8 @@ private:
     bb::cascades::ScrollView *viewport;
     bb::cascades::Container *sheet,*endBox;
     bb::cascades::Label *endText;
-    bool embedded,restoring,pulling;
+    bool embedded,restoring,pulling,held;
+    QMap<int,discover::Screen> savedTabs;
     int startPart,lastRow,topRow,anchor,startY;
     discover::Screen videoPage;
     QString aid;

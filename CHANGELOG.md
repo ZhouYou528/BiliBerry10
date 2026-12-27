@@ -1,5 +1,17 @@
 # BiliBerry 10 测试记录
 
+## 0.4.1.1 · 方屏与长列表优化 · 原生开发测试版
+
+[下载 0.4.1.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.4.1.1/BiliBerry10-0.4.1.1.bar) · 325,190 字节
+
+SHA-256 `12a6a3bce40a28ea39bbd7a4058d006faaefb0c7794d319b519efd74ef9db9de`
+
+相较于 0.4.0.1 测试版
+
+- 方屏顶部操作改为浮层，给视频留出完整宽度。
+- 连续追加使用增量去重，优先加载可见封面。起播和缓冲时延后播放页的新图片请求。
+- 用 100 批交叠记录验证 1,001 个独立条目，触屏手感和起播改善幅度待真机验证。
+
 ## 0.4.0.1 · M3 · 原生开发测试版
 
 [下载 0.4.0.1](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.4.0.1/BiliBerry10-0.4.0.1.bar) · 323,509 字节

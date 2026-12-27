@@ -50,6 +50,7 @@ private slots:
     void browse();
     void checkUpdate();
     void menuDone();
+    void chrome();
     void inactive();
     void foreground();
     void styleDone();
@@ -83,7 +84,7 @@ private:
     Caption subtitle;
     Stream stream;
     Updater updater;
-    QTimer heartbeat;
+    QTimer heartbeat,fade;
     QElapsedTimer launch,transient,advance;
     QString partLine;
     int viewMs,urlMs;

@@ -235,7 +235,7 @@ bool Screen::parse(const QVariant &value){
         if(!list.isEmpty()&&rows.isEmpty())return false;
     }
     if(total>=0)more=batch*shelf::Batch<total;
-    items=rows;
+    keys.clear();items=rows;
     more=more&&!items.isEmpty()&&batch<1000;
     pick=qBound(0,pick,qMax(0,items.size()-1));
     return true;
@@ -243,14 +243,13 @@ bool Screen::parse(const QVariant &value){
 
 void Screen::append(const Screen &next){
     if(mode!=next.mode||id!=next.id||extra!=next.extra||sort!=next.sort||next.batch!=batch+1)return;
-    QSet<QString> seen;
-    for(int i=0;i<items.size();++i)seen.insert(items[i].id+"/"+items[i].extra);
+    if(keys.isEmpty())for(int i=0;i<items.size();++i)keys.insert(items[i].id+"/"+items[i].extra);
     int before=items.size();
     for(int i=0;i<next.items.size();++i){
         const Item &item=next.items[i];
         QString key=item.id+"/"+item.extra;
-        if(seen.contains(key))continue;
-        items.append(item);seen.insert(key);
+        if(keys.contains(key))continue;
+        items.append(item);keys.insert(key);
     }
     batch=next.batch;more=next.more&&before<items.size();
 }

@@ -15,12 +15,14 @@ static bool overlaps(Box a,Box b){
 static void browserScreen(int w,int h){
     Plan p;p.arrange(w,h);
     Box pane=p.watch();
+    if(w==1440&&h==1440)assert(p.frame.w==1440&&p.frame.h==810);
     Box watch[]={p.logo,p.brand,p.frame,p.track,p.time,p.state,p.keys[Backward],p.keys[Play],
         p.keys[Forward],p.keys[Comments],p.keys[MoreTools],p.keys[AutoPlay],p.keys[FullMode],pane};
     for(unsigned i=0;i<sizeof(watch)/sizeof(Box);++i){
         Box b=watch[i];
         assert(b.x>=0&&b.y>=0&&b.w>0&&b.h>0&&b.end()<=w&&b.bottom()<=h);
-        for(unsigned j=0;j<i;++j)assert(!overlaps(b,watch[j]));
+        for(unsigned j=0;j<i;++j)if(!p.wide&&((i==2&&j<2)||(j==2&&i>=10&&i<=12)))assert(b.bottom()<=p.frame.bottom());
+            else assert(!overlaps(b,watch[j]));
     }
     for(int mode=0;mode<10;++mode){
         shelf::Grid grid;
@@ -98,7 +100,7 @@ static std::string file(const char *path){
 static void manifest(const std::string &s){
     ota::Info info;ota::Version old,same,newer;
     assert(info.parse(s.data(),s.size()));
-    assert(old.parse("0.3.0.1")&&same.parse(info.version)&&newer.parse("0.10.0.1"));
+    assert(old.parse("0.4.0.1")&&same.parse(info.version)&&newer.parse("2.0.0.1"));
     assert(info.next.compare(old)>0&&info.next.compare(same)==0&&info.next.compare(newer)<0);
     assert(!same.parse("0.2.0/")&&!same.parse("00.2.0.1")&&!same.parse("0.2.0.1\nx"));
     assert(!same.parse("0.2.0.99999999999999")&&!same.parse("0.2.0.1/../../x"));

@@ -1,12 +1,12 @@
 # BiliBerry 10
 
-面向 BlackBerry 10 的非官方哔哩哔哩原生客户端。当前为 **M3 连续浏览与播放测试版 0.4.0.1**，使用 C++ 和 Cascades，面向能安装未签名 ARMv7 开发 BAR 的真机。首测设备为 BlackBerry Passport。BBOS 7.1 版见 [BiliBerry](https://github.com/ZhouYou528/BiliBerry)。
+面向 BlackBerry 10 的非官方哔哩哔哩原生客户端。当前为 **方屏与长列表优化测试版 0.4.1.1**，使用 C++ 和 Cascades，面向能安装未签名 ARMv7 开发 BAR 的真机。首测设备为 BlackBerry Passport。BBOS 7.1 版见 [BiliBerry](https://github.com/ZhouYou528/BiliBerry)。
 
 ## 安装与更新
 
-[手机下载 0.4.0.1 测试版 BAR](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.4.0.1/BiliBerry10-0.4.0.1.bar) · [更新清单与 SHA-256](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/latest.txt)
+[手机下载 0.4.1.1 测试版 BAR](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/v0.4.1.1/BiliBerry10-0.4.1.1.bar) · [更新清单与 SHA-256](https://raw.githubusercontent.com/ZhouYou528/BiliBerry10/ota/latest.txt)
 
-- 安装文件为 `BiliBerry10-0.4.0.1.bar`。首次安装可沿用已有的 BB10 侧载工具。已装 A 或 B 包的用户保留原应用，直接覆盖安装。旧测试包没有应用内更新入口。
+- 安装文件为 `BiliBerry10-0.4.1.1.bar`。首次安装可沿用已有的 BB10 侧载工具。已装 A 或 B 包的用户保留原应用，直接覆盖安装。旧测试包没有应用内更新入口。
 - 如旧版在检查更新时报告 GitHub 安全连接或 TLS 握手失败，请先用上方直链下载修订包，覆盖安装后再按 **U** 验证。
 - 在支持未签名 BAR 的已 Root 设备上，可以先装 [BAR Installer 2.0](https://barinstaller.online/)，用它打开下载的 BAR，按提示安装。Root 本身不保证安装器已经就绪。
 - 在首页或播放器点「更多」→「检查更新」或按 **U**。有更高版本时核对版本号、更新说明和大小，点「下载并安装」。应用校验文件后把具体的 BAR 交给 BAR Installer 2.0，在安装器中确认。重新打开应用核对版本号。
@@ -39,7 +39,7 @@
 
 | 触屏操作 | 实体键 | 功能 |
 | --- | --- | --- |
-| 视频区或播放键 | 空格 | 播放、暂停、继续，加载时可取消 |
+| 播放键或横屏视频区 | 空格 | 播放、暂停、继续，加载时可取消 |
 | −10 秒、+10 秒，拖动进度条 | J / L | 后退、前进 10 秒。拖动松手后跳转 |
 | 全屏 | F | 等比全屏，点画面或按 F、X 退出全屏 |
 | 连播 | A | 默认关闭。开启后，前台自然播完优先下一分 P，再尝试合集下一集 |
@@ -62,6 +62,10 @@
 在线视频的耗时单位为秒。「详情」和「地址」分别记录读取视频详情和获取播放地址的耗时。「首包」从发起 CDN 请求算到收到有效数据。「起播」从开始加载算到播放器时钟首次前进，包含并行工作，并非屏幕首帧实测。
 
 仅使用访客接口，支持可直接获取的单文件 360p H.264 MP4，大小上限 512 MiB。只返回其他画质、DASH、多文件或试看地址时无法播放。分 P 最多读取 1,024 项。暂未接入扫码登录、个性化推荐、云同步、互动写入和离线下载。评论与字幕受访客权限限制。
+
+## 方屏与长列表优化
+
+Passport 在 1440 × 1440 窗口中用 1440 × 810 播放 16∶9 视频。播放时顶部按钮短暂显示后自动收起，点画面可再次显示，暂停用下方按键或空格。顶部标签可切换并恢复列表。
 
 ## 设计与验证
 

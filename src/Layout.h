@@ -32,10 +32,10 @@ struct Plan {
         // Reserve the lower part of a square/portrait screen for the scrollable
         // panel. Rotate it beside the video on wider devices.
         int left=wide?w*61/100:w;
-        int top=brand.bottom(),line=unit*15/10;
+        int top=wide?brand.bottom():0,line=unit*15/10;
         int bh=unit*23/10,th=unit*16/10;
         int bottom=wide?h-inset:top+left*9/16+th+line+bh+gap;
-        if(!wide&&bottom>h*72/100)bottom=h*72/100;
+        if(!wide&&bottom>h*83/100)bottom=h*83/100;
         int room=left-2*inset;
         frame=Box(0,top,left,bottom-top-bh-gap-line-th);
         track=Box(inset,frame.bottom(),room,th);

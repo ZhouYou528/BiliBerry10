@@ -106,6 +106,9 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     KeyListener *listener=new KeyListener;
     connect(listener,SIGNAL(keyPressed(bb::cascades::KeyEvent*)),this,SLOT(press(bb::cascades::KeyEvent*)));
     root->addKeyListener(listener);
+    frame=box(root,0xff080912);
+    fade.setSingleShot(true);
+    connect(&fade,SIGNAL(timeout()),this,SLOT(chrome()));
     ImageView *image=new ImageView;
     image->setImageSource(QUrl("asset:///icon.png"));
     logo=image;attach(root,logo);
@@ -113,7 +116,6 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     TapHandler *back=new TapHandler;
     connect(back,SIGNAL(tapped(bb::cascades::TapEvent*)),this,SLOT(browse()));
     brand->addGestureHandler(back);
-    frame=box(root,0xff080912);
     frame->setClipContentToBounds(true);
     video=new ForeignWindowControl;
     video->setWindowId("BiliBerryM1");
@@ -121,7 +123,7 @@ Player::Player():scene(new Container),root(new Container),full(false),autoNext(f
     attach(frame,video);
     poster=label(frame,cn("点按播放"),fg,true,1);
     hint=label(frame,cn("访客模式    ·    360p"),rose,false,1);
-    hit(frame,Play);
+    hit(frame,Actions);
     comment=new Container;
     comment->setLayout(new AbsoluteLayout);
     attach(frame,comment);
@@ -254,7 +256,7 @@ void Player::resize(const QRectF &rect){
         place(keys[i],r);
         text(captions[i],Box(0,0,r.w,r.h),qMin(u*9/10,r.w/5));
     }
-    progress();renderComments();
+    progress();renderComments();chrome();
 }
 void Player::fit(){
     int a=dimensions.width(),b=dimensions.height();
@@ -390,7 +392,7 @@ void Player::controls(){
         hint->setText(phase==Failed?problem:local?cn("本地样片    ·    10 秒"):
                       bv+cn("    ·    360p    ·    访客"));
     }
-    progress();renderComments();watch();
+    progress();renderComments();watch();chrome();
 }
 void Player::save(){
     prefs.setValue("dm",dm);prefs.setValue("volume",volume);prefs.setValue("channelV2",true);
@@ -435,6 +437,7 @@ void Player::details(){
     const VideoPart &p=catalog.pages[index];
     dimensions=p.dimensions;duration=p.duration;
     if(entry(bv).value("cid",prefs.value("cid")).toString()!=p.cid)pendingResume=0;
+    info->deferPhotos(true);
     info->bindVideo(catalog.viewData,index);
     info->root->setVisible(!full);
     partLine=catalog.owner+(catalog.pages.size()>1?QString("   /   P%1  ").arg(index+1)+p.name:"    /    "+bv);
@@ -460,6 +463,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
     if(state==bb::multimedia::MediaState::Started)phase=Playing;
     if(state==bb::multimedia::MediaState::Paused)phase=Paused;
     if(phase==Playing&&before!=Playing&&background&&!listen)emit command(generation,Engine::Pause,0);
+    if(before!=Playing&&phase==Playing)fade.start(3500);
     if(before==Paused&&phase==Playing)advance.restart();
     bool changed=ms>=0&&ms<=86400000&&ms!=position;
     if(changed){
@@ -467,6 +471,7 @@ void Player::refresh(int id,int state,int ms,int length,QSize size,bool waiting)
         if(firstFrame<0&&ms>0)firstFrame=int(launch.elapsed());
     }
     if(phase==Playing||phase==Paused){
+        info->deferPhotos(waiting||firstFrame<0);
         if(!local&&dm&&firstFrame>=0)catalog.sync(position);
         if(phase!=before){controls();if(phase==Paused)save();}
         else{if(changed)progress();renderComments();}
@@ -476,7 +481,7 @@ void Player::fail(QString text){
     save();
     if(!local)catalog.invalidateSource();
     ++generation;catalog.cancel();stream.close();emit stop();
-    phase=Failed;problem=text;transient.invalidate();
+    info->deferPhotos(false);phase=Failed;problem=text;transient.invalidate();
     controls();
 }
 void Player::streamError(QString text){problem=text;tell(text);}
@@ -560,10 +565,19 @@ void Player::drag(TouchEvent *e){
     }
     progress();renderComments();
 }
+void Player::chrome(){
+    bool show=!full&&(plan.wide||phase!=Playing||fade.isActive());
+    logo->setVisible(show);brand->setVisible(show);
+    keys[MoreTools]->setVisible(show);keys[FullMode]->setVisible(show);keys[AutoPlay]->setVisible(show);
+}
 void Player::clicked(){
     int action=sender()->property("choice").toInt();
     if(full){fullscreen();return;}
-    if(action==MoreTools)menu();
+    if(action==Actions){
+        if(plan.wide||phase!=Playing)invoke(Play);
+        else{if(fade.isActive())fade.stop();else fade.start(3500);chrome();}
+    }
+    else if(action==MoreTools)menu();
     else if(action==AutoPlay){autoNext=!autoNext;prefs.setValue("autoplay",autoNext);controls();}
     else if(action==FullMode)fullscreen();
     else invoke(action);

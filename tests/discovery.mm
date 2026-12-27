@@ -49,6 +49,14 @@ int main(int argc,char **argv){
         assert(track.at(499).isEmpty()&&track.at(500)=="hello"&&track.at(1799)=="hello"&&track.at(1800).isEmpty());
         assert(track.at(700)=="hello");
         puts("PASS caption host, language priority, time boundaries and reverse seek");
+        Screen feed(Hot);
+        for(int batch=2;batch<=101;++batch){
+            Screen next(Hot);next.batch=batch;next.more=true;
+            for(int n=0;n<11;++n)next.items.append(Item(View,"","",QString::number(batch*10+n)));
+            feed.append(next);
+            assert(feed.more&&feed.items.size()==(batch-1)*10+1&&feed.keys.size()==feed.items.size());
+        }
+        puts("PASS 100 batches, 1001 unique cards with overlapping results");
         Screen regions(Zones);regions.zones();assert(regions.items.size()==12);
         for(int i=0;i<regions.items.size();++i)assert(!Screen(Region,"",regions.items[i].id).route().isEmpty());
         struct Fixture {const char *file;Mode mode;const char *key;};

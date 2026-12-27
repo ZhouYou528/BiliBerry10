@@ -2,6 +2,7 @@
 #define BILIBERRY_DISCOVERY_H
 #include <QVariant>
 #include <QStringList>
+#include <QSet>
 #include "Shelf.h"
 
 namespace discover {
@@ -22,6 +23,7 @@ struct Screen {
     int sort,batch,pick,scroll;
     bool more,rowFocus;
     QList<Item> items,parts,staff,featured;
+    QSet<QString> keys;
     Item hero;
     Screen(Mode m=Hot,const QString &caption=QString(),const QString &key=QString(),
            const QString &aux=QString()):mode(m),title(caption),id(key),extra(aux),
